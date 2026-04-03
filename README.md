@@ -28,7 +28,7 @@ The library ensures algorithmic consistency with the original R implementation, 
 
 PyPerfAnalytics includes a comprehensive suite of interactive plotting functions built on **Plotly**, designed to match the visual output and logic of the R `PerformanceAnalytics` package while providing modern web-based interactivity.
 
-![PyPerfAnalytics Visualization Suite](docs/charts_gallery.jpg)
+![PyPerfAnalytics Visualization Suite](docs/sphinx/source/charts_gallery.jpg)
 
 ### Core Charts
 - **Performance**: Cumulative Returns, Bar Returns, Drawdown (Underwater), and Performance Summaries.
@@ -97,7 +97,7 @@ fig.show()
 
 ## API Reference
 
-A detailed, module-by-module API documentation with function signatures, parameter descriptions, and code examples is available in the [Docs Directory](docs/api/index.md). Below is a quick overview of some commonly used functions.
+A detailed, module-by-module API documentation with function signatures, parameter descriptions, and code examples is available in the [Docs Directory](api/index.md). Below is a quick overview of some commonly used functions.
 
 ### 1. Returns & Portfolio Management
 
