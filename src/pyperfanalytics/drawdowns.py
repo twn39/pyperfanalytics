@@ -1,3 +1,5 @@
+from typing import overload
+
 import numpy as np
 import pandas as pd
 
@@ -52,6 +54,14 @@ def drawdowns(R: pd.Series | pd.DataFrame, geometric: bool = True) -> pd.Series 
         return _calc(R, geometric)
 
 
+@overload
+def max_drawdown(R: pd.Series, geometric: bool = True) -> float: ...
+
+
+@overload
+def max_drawdown(R: pd.DataFrame, geometric: bool = True) -> pd.Series: ...
+
+
 def max_drawdown(R: pd.Series | pd.DataFrame, geometric: bool = True) -> float | pd.Series:
     r"""
     Calculate the maximum drawdown of a return series.
@@ -79,7 +89,10 @@ def max_drawdown(R: pd.Series | pd.DataFrame, geometric: bool = True) -> float |
         The absolute value of the maximum drawdown (positive number).
     r"""
     dd = drawdowns(R, geometric=geometric)
-    return np.abs(dd.min())
+    min_dd = dd.min()
+    if isinstance(min_dd, pd.Series):
+        return min_dd.abs()
+    return float(abs(min_dd))
 
 
 def find_drawdowns(R: pd.Series | pd.DataFrame, geometric: bool = True) -> dict[str, np.ndarray]:
@@ -408,9 +421,21 @@ def drawdown_peak(R: pd.Series | pd.DataFrame) -> pd.Series | pd.DataFrame:
     else:
         return _calc(R)
 
+@overload
+def cdd(
+    R: pd.Series, p: float = 0.95, geometric: bool = True, invert: bool = True, method: str = "discrete"
+) -> float: ...
+
+
+@overload
+def cdd(
+    R: pd.DataFrame, p: float = 0.95, geometric: bool = True, invert: bool = True, method: str = "discrete"
+) -> pd.Series: ...
+
+
 def cdd(
     R: pd.Series | pd.DataFrame, p: float = 0.95, geometric: bool = True, invert: bool = True, method: str = "discrete"
-) -> float | pd.Series | pd.DataFrame:
+) -> float | pd.Series:
     r"""
     Calculate Uryasev's proposed Conditional Drawdown at Risk (CDD or CDaR) measure.
 
@@ -466,12 +491,7 @@ def cdd(
             returns_exceed = returns[returns <= q_val]
             val = returns_exceed.mean() if len(returns_exceed) > 0 else np.nan
         elif meth == "average":
-            dd = drawdown_peak(s) if geometric else s.cumsum() - s.cumsum().cummax()
-            # To be strictly identical to PA's geometric vs non-geometric
-            # R does `Drawdowns(R, geometric=geometric)`. `Drawdowns` uses cumprod vs cumsum.
-            # We'll use our drawdowns function directly on the series.
-            from pyperfanalytics.drawdowns import drawdowns as compute_dd
-            dd = compute_dd(s, geometric=geometric).dropna()
+            dd = drawdowns(s, geometric=geometric).dropna()
             if len(dd) == 0:
                 return 0.0
             # R uses type=8 quantile for average

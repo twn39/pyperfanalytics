@@ -30,8 +30,8 @@ boudt = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/user/pyperfanalytics"
-Repository = "https://github.com/user/pyperfanalytics"
+Homepage = "https://github.com/twn39/pyperfanalytics"
+Repository = "https://github.com/twn39/pyperfanalytics"
 
 [build-system]
 requires = ["hatchling"]

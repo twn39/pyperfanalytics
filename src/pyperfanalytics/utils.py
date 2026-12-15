@@ -1,3 +1,5 @@
+from typing import overload
+
 import numpy as np
 import pandas as pd
 
@@ -70,6 +72,14 @@ def beta_co_kurtosis(Ra: pd.Series, Rb: pd.Series) -> float:
     return centered_comoment(Ra, Rb, 1, 3, normalize=True)
 
 
+@overload
+def skewness(R: pd.Series, method: str = "moment") -> float: ...
+
+
+@overload
+def skewness(R: pd.DataFrame, method: str = "moment") -> pd.Series: ...
+
+
 def skewness(R: pd.Series | pd.DataFrame, method: str = "moment") -> float | pd.Series:
     r"""
     Calculate skewness of the return distribution.
@@ -113,6 +123,14 @@ def skewness(R: pd.Series | pd.DataFrame, method: str = "moment") -> float | pd.
         return R.apply(_calc, meth=method)
     else:
         return _calc(R, method)
+
+
+@overload
+def kurtosis(R: pd.Series, method: str = "excess") -> float: ...
+
+
+@overload
+def kurtosis(R: pd.DataFrame, method: str = "excess") -> pd.Series: ...
 
 
 def kurtosis(R: pd.Series | pd.DataFrame, method: str = "excess") -> float | pd.Series:

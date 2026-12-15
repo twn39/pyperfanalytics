@@ -21,11 +21,11 @@ from pyperfanalytics.core import (  # noqa: E402 F401
     return_calculate,
     return_cumulative,
     return_excess,
+    sd_annualized,
+    sd_multiperiod,
     semi_deviation,
     semi_variance,
     std_dev_annualized,
-    sd_multiperiod,
-    sd_annualized,
     upside_frequency,
     upside_potential,
     upside_risk,
@@ -1270,8 +1270,11 @@ def net_selectivity(
             c_beta = capm_beta(a, b, Rf=Rf)
             rb_ann = return_annualized(b, scale=scale)
 
-            d = (f_beta - c_beta) * (rb_ann - rf_val)
-            col_results.append(float(sel - d))
+            assert isinstance(sel, (int, float, np.floating))
+            assert isinstance(f_beta, (int, float, np.floating))
+            assert isinstance(c_beta, (int, float, np.floating))
+            d = (float(f_beta) - float(c_beta)) * (rb_ann - rf_val)
+            col_results.append(float(sel) - float(d))
 
         results.append(col_results)
 
@@ -1588,10 +1591,12 @@ def adjusted_sharpe_ratio(R: pd.Series | pd.DataFrame, Rf: float = 0.0, scale: i
             return np.nan
 
         sr = sharpe_ratio(s, Rf=rf, annualize=True, scale=sc)
+        assert isinstance(sr, (int, float, np.floating))
+        sr_f = float(sr)
         s_val = skewness(s, method="moment")
         k_val = kurtosis(s, method="moment")  # Absolute kurtosis
 
-        return sr * (1 + (s_val / 6.0) * sr - ((k_val - 3.0) / 24.0) * sr**2)
+        return sr_f * (1 + (s_val / 6.0) * sr_f - ((k_val - 3.0) / 24.0) * sr_f**2)
 
     if isinstance(R, pd.DataFrame):
         return R.apply(_calc, rf=Rf, sc=scale)
@@ -1826,8 +1831,8 @@ def prob_sharpe_ratio(
         rf_aligned: float | pd.Series = rf.loc[s.index] if isinstance(rf, pd.Series) else rf
         from typing import cast
         sr = cast(float, sharpe_ratio(s, Rf=rf_aligned, annualize=False, geometric=False))
-        sk = cast(float, skewness(s)) if not ignore_skewness else 0.0
-        kr = cast(float, kurtosis(s, method="moment")) if not ignore_kurtosis else 3.0
+        sk = skewness(s) if not ignore_skewness else 0.0
+        kr = kurtosis(s, method="moment") if not ignore_kurtosis else 3.0
         numerator = (sr - rsr) * np.sqrt(n - 1)
         # Guard against negative radicand (pathological data)
         denom_sq = max(1e-10, 1.0 - sr * sk + (sr**2) * (kr - 1.0) / 4.0)
@@ -2116,16 +2121,22 @@ def return_portfolio(
 
         grp = r_df.groupby(pd.Grouper(freq=resamp_rule))
 
-        endpoints = []
+        endpoints: list[int] = []
         for _name, g in grp:
             if not g.empty:
-                start_idx = r_df.index.get_loc(g.index[0])
+                start_loc = r_df.index.get_loc(g.index[0])
+                if isinstance(start_loc, slice):
+                    start_idx = start_loc.start or 0
+                elif isinstance(start_loc, np.ndarray):
+                    start_idx = int(np.flatnonzero(start_loc)[0])
+                else:
+                    start_idx = int(start_loc)
                 endpoints.append(start_idx)
         endpoints.append(n_obs)
         if endpoints[0] != 0:
             endpoints.insert(0, 0)
 
-    endpoints = sorted(list(set(endpoints)))
+    endpoints = sorted(set(endpoints))
 
     if geometric:
         end_value = 1.0

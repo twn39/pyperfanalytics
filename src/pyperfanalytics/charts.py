@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -511,7 +513,7 @@ def chart_bar_var(
 def chart_rolling_performance(
     R: pd.Series | pd.DataFrame,
     width: int = 12,
-    FUN: str = "return_annualized",
+    FUN: str | Callable = "return_annualized",
     main: str | None = None,
     colorset: list[str] | None = None,
     **kwargs,
@@ -541,15 +543,28 @@ def chart_rolling_performance(
     go.Figure
         Plotly figure object with time-series line chart.
     r"""
-    import pyperfanalytics as pa
-
     if isinstance(R, pd.Series):
         R = R.to_frame()
 
-    # Map string function name to actual function
-    func = getattr(pa, FUN, None)
-    if func is None:
-        raise ValueError(f"Function {FUN} not found in pyperfanalytics.")
+    if callable(FUN):
+        func = FUN
+        fun_label = getattr(FUN, "__name__", str(FUN))
+    else:
+        import pyperfanalytics.core as core_mod
+        import pyperfanalytics.drawdowns as dd_mod
+        import pyperfanalytics.returns as returns_mod
+        import pyperfanalytics.risk as risk_mod
+        import pyperfanalytics.utils as utils_mod
+
+        func = None
+        for mod in (core_mod, returns_mod, risk_mod, dd_mod, utils_mod):
+            candidate = getattr(mod, FUN, None)
+            if callable(candidate):
+                func = candidate
+                break
+        if func is None:
+            raise ValueError(f"Function {FUN} not found in pyperfanalytics.")
+        fun_label = FUN
 
     results = pd.DataFrame(index=R.index)
 
@@ -564,7 +579,7 @@ def chart_rolling_performance(
                 window = series.iloc[i - width + 1 : i + 1]
                 # Pass kwargs (like scale, geometric, etc.)
                 val = func(window, **kwargs)
-                if hasattr(val, "iloc"):
+                if isinstance(val, (pd.Series, pd.DataFrame)):
                     val = val.iloc[0]
                 rolling_vals.append(val)
         results[col] = rolling_vals
@@ -575,7 +590,10 @@ def chart_rolling_performance(
         fig.add_trace(go.Scatter(x=results.index, y=results[col], mode="lines", name=col, line=dict(color=color)))
 
     fig.update_layout(
-        title=main or f"Rolling {width}-period {FUN}", xaxis_title="Date", yaxis_title=FUN, template="plotly_white"
+        title=main or f"Rolling {width}-period {fun_label}",
+        xaxis_title="Date",
+        yaxis_title=fun_label,
+        template="plotly_white",
     )
 
     return fig
@@ -1216,7 +1234,7 @@ def chart_risk_return_scatter(
     if add_sharpe is None:
         add_sharpe = [1, 2, 3]
 
-    from pyperfanalytics.returns import return_annualized, std_dev_annualized
+    from pyperfanalytics.core import return_annualized, std_dev_annualized
     from pyperfanalytics.utils import _get_scale
 
     if isinstance(R, pd.Series):
@@ -1577,7 +1595,7 @@ def chart_rolling_regression(
     r"""
     from scipy import stats
 
-    from pyperfanalytics.returns import return_excess
+    from pyperfanalytics.core import return_excess
 
     if isinstance(Ra, pd.Series):
         Ra = Ra.to_frame()
@@ -1982,7 +2000,7 @@ def chart_snail_trail(
     if add_sharpe is None:
         add_sharpe = [1, 2, 3]
 
-    from pyperfanalytics.returns import return_annualized, std_dev_annualized
+    from pyperfanalytics.core import return_annualized, std_dev_annualized
     from pyperfanalytics.utils import _get_scale
 
     if isinstance(R, pd.Series):

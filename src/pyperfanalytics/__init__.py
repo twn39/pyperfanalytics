@@ -25,6 +25,11 @@ from pyperfanalytics.charts import (
     charts_performance_summary,
     charts_rolling_regression,
 )
+from pyperfanalytics.data import (
+    load_edhec,
+    load_managers,
+    load_portfolio_bacon,
+)
 from pyperfanalytics.drawdowns import (
     average_drawdown,
     average_length,
@@ -44,7 +49,12 @@ from pyperfanalytics.returns import (
     burke_ratio,
     calmar_ratio,
     capm_alpha,
+    capm_cml,
+    capm_cml_slope,
     capm_dynamic,
+    capm_epsilon,
+    capm_risk_premium,
+    capm_sml_slope,
     d_ratio,
     down_capture,
     downside_deviation,
@@ -82,18 +92,23 @@ from pyperfanalytics.returns import (
     return_geltner,
     return_portfolio,
     return_relative,
+    sd_annualized,
+    sd_multiperiod,
     semi_deviation,
     semi_variance,
+    sfm_cml,
+    sfm_cml_slope,
+    sfm_epsilon,
+    sfm_risk_premium,
+    sfm_sml_slope,
     sharpe_ratio,
     sortino_ratio,
     std_dev_annualized,
-    sd_multiperiod,
-    sd_annualized,
     sterling_ratio,
-    to_period_contributions,
-    to_weekly_contributions,
     to_monthly_contributions,
+    to_period_contributions,
     to_quarterly_contributions,
+    to_weekly_contributions,
     to_yearly_contributions,
     treynor_ratio,
     up_capture,
@@ -103,16 +118,6 @@ from pyperfanalytics.returns import (
     upside_potential_ratio,
     upside_risk,
     volatility_skewness,
-    capm_cml_slope,
-    capm_cml,
-    capm_risk_premium,
-    capm_sml_slope,
-    capm_epsilon,
-    sfm_cml_slope,
-    sfm_cml,
-    sfm_risk_premium,
-    sfm_sml_slope,
-    sfm_epsilon,
 )
 from pyperfanalytics.risk import (
     capm_beta,
@@ -123,6 +128,12 @@ from pyperfanalytics.risk import (
     es_modified,
     fama_beta,
     herfindahl_index,
+    m2_shrink,
+    m2_struct,
+    m3_shrink,
+    m3_struct,
+    m4_shrink,
+    m4_struct,
     min_track_record,
     pain_index,
     smoothing_index,
@@ -134,12 +145,6 @@ from pyperfanalytics.risk import (
     var_gaussian,
     var_historical,
     var_modified,
-    m2_struct,
-    m3_struct,
-    m4_struct,
-    m2_shrink,
-    m3_shrink,
-    m4_shrink,
 )
 from pyperfanalytics.tables import (
     table_annualized_returns,
@@ -159,12 +164,12 @@ from pyperfanalytics.tables import (
     table_prob_outperformance,
     table_prob_sharpe_ratio,
     table_rolling_periods,
+    table_sfm,
     table_specific_risk,
     table_stats,
+    table_trailing_periods,
     table_up_down_ratios,
     table_variability,
-    table_sfm,
-    table_trailing_periods,
 )
 from pyperfanalytics.utils import (
     beta_co_kurtosis,
@@ -183,12 +188,6 @@ from pyperfanalytics.utils import (
     portm4,
     skewness,
 )
-from pyperfanalytics.data import (
-    load_managers,
-    load_edhec,
-    load_portfolio_bacon,
-)
-
 
 try:
     from importlib.metadata import PackageNotFoundError as _PNF

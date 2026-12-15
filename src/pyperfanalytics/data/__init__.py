@@ -6,6 +6,7 @@ Data loader utilities for packaged sample datasets.
 """
 
 from importlib import resources
+
 import pandas as pd
 
 

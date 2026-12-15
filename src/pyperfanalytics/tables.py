@@ -498,8 +498,8 @@ def table_calendar_returns(
     else:
         dt_index = df.index
 
-    df["Year"] = dt_index.year # type: ignore
-    df["Month"] = dt_index.month # type: ignore
+    df["Year"] = dt_index.year
+    df["Month"] = dt_index.month
 
     # Map month numbers to short names
     month_map = {

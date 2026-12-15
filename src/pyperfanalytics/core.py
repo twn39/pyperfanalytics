@@ -20,6 +20,8 @@ semi_variance, gain_deviation, loss_deviation, mean_absolute_deviation,
 upside_potential, upside_risk, downside_frequency, volatility_skewness
 """
 
+from typing import overload
+
 import numpy as np
 import pandas as pd
 
@@ -112,6 +114,14 @@ def return_excess(
 # ---------------------------------------------------------------------------
 # Annualisation
 # ---------------------------------------------------------------------------
+
+
+@overload
+def return_annualized(R: pd.Series, scale: int | None = None, geometric: bool = True) -> float: ...
+
+
+@overload
+def return_annualized(R: pd.DataFrame, scale: int | None = None, geometric: bool = True) -> pd.Series: ...
 
 
 def return_annualized(
@@ -247,6 +257,18 @@ sd_annualized = std_dev_annualized
 # ---------------------------------------------------------------------------
 
 
+@overload
+def downside_deviation(
+    R: pd.Series, MAR: float = 0.0, method: str = "full", potential: bool = False
+) -> float: ...
+
+
+@overload
+def downside_deviation(
+    R: pd.DataFrame, MAR: float = 0.0, method: str = "full", potential: bool = False
+) -> pd.Series: ...
+
+
 def downside_deviation(
     R: pd.Series | pd.DataFrame,
     MAR: float = 0.0,
@@ -299,6 +321,14 @@ def downside_deviation(
         return _calc(R, MAR, method, potential)
 
 
+@overload
+def downside_potential(R: pd.Series, MAR: float = 0.0) -> float: ...
+
+
+@overload
+def downside_potential(R: pd.DataFrame, MAR: float = 0.0) -> pd.Series: ...
+
+
 def downside_potential(R: pd.Series | pd.DataFrame, MAR: float = 0.0) -> float | pd.Series:
     r"""
     Calculate downside potential (first lower partial moment).
@@ -306,6 +336,14 @@ def downside_potential(R: pd.Series | pd.DataFrame, MAR: float = 0.0) -> float |
     Equivalent to calling :func:`downside_deviation` with ``potential=True``.
     r"""
     return downside_deviation(R, MAR=MAR, method="full", potential=True)
+
+
+@overload
+def upside_risk(R: pd.Series, MAR: float = 0.0, method: str = "full", stat: str = "risk") -> float: ...
+
+
+@overload
+def upside_risk(R: pd.DataFrame, MAR: float = 0.0, method: str = "full", stat: str = "risk") -> pd.Series: ...
 
 
 def upside_risk(
@@ -363,6 +401,14 @@ def upside_risk(
         return R.apply(_calc, mar=MAR, meth=method, st=stat)
     else:
         return _calc(R, MAR, method, stat)
+
+
+@overload
+def upside_potential(R: pd.Series, MAR: float = 0.0) -> float: ...
+
+
+@overload
+def upside_potential(R: pd.DataFrame, MAR: float = 0.0) -> pd.Series: ...
 
 
 def upside_potential(R: pd.Series | pd.DataFrame, MAR: float = 0.0) -> float | pd.Series:
