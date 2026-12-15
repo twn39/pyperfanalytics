@@ -173,19 +173,18 @@ def frequency(R: pd.Series | pd.DataFrame) -> int | pd.Series:
     if not isinstance(R.index, pd.DatetimeIndex):
         raise ValueError("Data index must be a DatetimeIndex to determine frequency.")
 
-    freq = R.index.inferred_freq
-    scale = 1
-    if freq:
-        freq_base = freq.split("-")[0]
-        if freq_base in ["B", "D"]:
+    offset = R.index.freq
+    if offset is not None and offset.n == 1:
+        freq_base = offset.rule_code.split("-")[0]
+        if freq_base in ("B", "D"):
             scale = 252
-        elif freq_base in ["W"]:
+        elif freq_base == "W":
             scale = 52
-        elif freq_base in ["M", "ME", "MS", "BME", "BMS"]:
+        elif freq_base in ("M", "ME", "MS", "BME", "BMS"):
             scale = 12
-        elif freq_base in ["Q", "QE", "QS", "BQE", "BQS"]:
+        elif freq_base in ("Q", "QE", "QS", "BQE", "BQS"):
             scale = 4
-        elif freq_base in ["Y", "YE", "YS", "BYE", "BYS", "A"]:
+        elif freq_base in ("Y", "YE", "YS", "BYE", "BYS", "A"):
             scale = 1
         else:
             scale = _empirical_scale(R.index)
@@ -201,7 +200,7 @@ def _empirical_scale(index: pd.DatetimeIndex) -> int:
     if len(index) < 2:
         return 1
     days_diff = pd.Series(index).diff().dt.days.median()
-    if days_diff <= 1.5:
+    if days_diff <= 3.5:
         return 252
     elif days_diff <= 7.5:
         return 52

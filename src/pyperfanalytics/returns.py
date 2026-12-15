@@ -41,7 +41,15 @@ def sortino_ratio(R: pd.Series | pd.DataFrame, MAR: float = 0.0) -> float | pd.S
     # R code: mean(Return.excess(R, MAR), na.rm=TRUE)/DownsideDeviation(R, MAR)
     excess_return = (R - MAR).mean()
     downside_risk = downside_deviation(R, MAR=MAR, method="full")
-    return excess_return / downside_risk
+    if isinstance(excess_return, pd.Series) or isinstance(downside_risk, pd.Series):
+        return excess_return / downside_risk
+    if downside_risk == 0:
+        if excess_return > 0:
+            return float("inf")
+        if excess_return < 0:
+            return float("-inf")
+        return float("nan")
+    return float(excess_return / downside_risk)
 
 
 def sharpe_ratio(

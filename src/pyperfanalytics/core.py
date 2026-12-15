@@ -581,16 +581,17 @@ def level_calculate(
 
         if not has_nan_first_row:
             idx = data.index
-            freq = idx.freq or idx.inferred_freq
-            offset = None
-            if freq:
-                try:
-                    offset = pd.tseries.frequencies.to_offset(freq)
-                except Exception:
-                    pass
+            offset = idx.freq if isinstance(idx, pd.DatetimeIndex) else None
 
             if offset is not None:
                 prev_date = idx[0] - offset
+            elif (
+                isinstance(idx, pd.DatetimeIndex)
+                and len(idx) >= 2
+                and 28 <= (idx[1] - idx[0]).days <= 31
+                and idx.is_month_end.all()
+            ):
+                prev_date = idx[0] - pd.offsets.MonthEnd(1)
             elif len(idx) >= 2:
                 prev_date = idx[0] - (idx[1] - idx[0])
             else:
