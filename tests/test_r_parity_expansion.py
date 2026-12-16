@@ -404,3 +404,81 @@ def test_phase3_charts(managers):
     fig_rp = pa.charts_rolling_performance(ra, width=12)
     assert isinstance(fig_rp, go.Figure)
     assert len(fig_rp.data) == 6
+
+
+# ---------------------------------------------------------------------------
+# Engineering contracts: lazy import guard, PEP 561 py.typed, daily calendar table
+# ---------------------------------------------------------------------------
+def test_lazy_import_guard_and_py_typed():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    # Guard against eager heavy imports regressing cold-start latency
+    code = (
+        "import sys, pyperfanalytics; "
+        "loaded = [m for m in ('scipy.stats', 'scipy.optimize', 'statsmodels') if m in sys.modules]; "
+        "assert not loaded, f'Unexpected eager imports: {loaded}'"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+    # PEP 561 marker must exist and be strictly empty (0 bytes) for inline-annotated package
+    marker = Path(pa.__file__).parent / "py.typed"
+    assert marker.is_file()
+    assert marker.read_bytes() == b""
+
+
+def test_table_calendar_returns_daily_r_parity():
+    dates = pd.bdate_range("2023-01-02", "2023-06-30")
+    rets = pd.Series(np.sin(np.arange(1, len(dates) + 1)) * 0.01, index=dates, name="Asset")
+
+    tbl_geom = pa.table_calendar_returns(rets, digits=4, as_perc=False, geometric=True)
+    np.testing.assert_allclose(
+        tbl_geom.loc[2023, ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Asset"]].to_numpy(),
+        [0.0179, -0.0105, 0.0097, -0.0016, -0.0075, -0.0030, 0.0046],
+        atol=1e-4,
+    )
+
+    tbl_arith = pa.table_calendar_returns(rets, digits=4, as_perc=False, geometric=False)
+    np.testing.assert_allclose(
+        tbl_arith.loc[2023, ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Asset"]].to_numpy(),
+        [0.0183, -0.0100, 0.0102, -0.0012, -0.0069, -0.0025, 0.0079],
+        atol=1e-4,
+    )
+
+    # Non-daily, non-monthly (weekly) triggers warning
+    wk_dates = pd.date_range("2023-01-06", periods=12, freq="W-FRI")
+    wk_rets = pd.Series(np.full(12, 0.01), index=wk_dates, name="Asset")
+    with pytest.warns(UserWarning, match="neither daily nor monthly"):
+        pa.table_calendar_returns(wk_rets, digits=4, as_perc=False)
+
+
+def test_var_backtest_std_dev_and_portfolio_edge_contracts(edhec):
+    s = edhec.iloc[:, 0]
+    v_series = pd.Series(pa.var(s, method="historical", invert=False), index=s.index)
+    bt_s = pa.var_backtest(s, v_series, p=0.95, method="kupiec", invert=False)
+    bt_arr = pa.var_backtest(s, v_series.to_numpy(), p=0.95, method="kupiec", invert=False)
+    assert bt_s["actual_exceedances"] == bt_arr["actual_exceedances"]
+
+    with pytest.warns(UserWarning, match="positive while invert=True"):
+        pa.var_backtest(s, 0.02, p=0.95, invert=True)
+
+    with pytest.raises(ValueError, match="Unknown backtest method"):
+        pa.var_backtest(s, 0.02, method="unknown")
+
+    # Zero-variance DataFrame in std_dev component/marginal mode
+    zeros_df = pd.DataFrame({"A": [0.0] * 10, "B": [0.0] * 10})
+    z_comp = pa.std_dev(zeros_df, weights=[0.5, 0.5], portfolio_method="component")
+    assert z_comp["StdDev"] == 0.0
+    assert (z_comp["pct_contrib"] == 0.0).all()
+
+    # Series weights aligned by asset name in return_portfolio
+    sub = edhec.iloc[:12, :3]
+    w_s = pd.Series({sub.columns[2]: 0.2, sub.columns[0]: 0.5, sub.columns[1]: 0.3})
+    rp_s = pa.return_portfolio(sub, weights=w_s)
+    rp_list = pa.return_portfolio(sub, weights=[0.5, 0.3, 0.2])
+    np.testing.assert_allclose(rp_s.to_numpy(), rp_list.to_numpy(), atol=1e-12)
+
+    with pytest.raises(ValueError, match="rebal_cost"):
+        pa.return_portfolio(sub, weights=[0.5, 0.3, 0.2], rebal_cost=[0.01, 0.02])
+

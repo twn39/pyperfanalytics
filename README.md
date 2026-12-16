@@ -17,12 +17,13 @@ The library ensures algorithmic consistency with the original R implementation, 
 
 ## Key Features
 
-- **Returns Calculation**: Cumulative, annualized, and excess returns.
-- **Risk Metrics**: VaR (Historical, Gaussian, Modified), Expected Shortfall, Tracking Error, etc.
-- **Performance Ratios**: Sharpe, Sortino, Information, Treynor, Calmar, Omega, Burke, and more.
-- **Advanced Metrics**: Hurst Index, Smoothing Index (Getmansky), CDaR (Conditional Drawdown at Risk).
-- **Summary Tables**: Comprehensive reporting tables for distributions, correlations, downside risk, and drawdowns.
-- **Attribution**: Aggregation of asset contributions to portfolio returns.
+- **Returns & Portfolio Attribution**: Cumulative, annualized, and excess returns; `return_portfolio` / `return_rebalancing` with static or time-indexed dynamic weights, `rebal_cost`, `full_investment`, wealth index, and `verbose` attribution outputs (`to_period_contributions`).
+- **Risk Metrics & Backtesting**: Unified `var()` / `es()` (`cvar`, `etl`) entrypoints with `clean` (`"boudt"`, `"geltner"`) and `invert` control, `var_backtest` (Kupiec `LR_POF` & R `prop_test`), `std_dev` component risk decomposition, Tracking Error, and CDaR.
+- **Single-Factor & Dynamic CAPM**: `capm_alpha`, `capm_beta`, bull/bear conditional betas (`capm_beta_bull`, `capm_beta_bear`), `timing_ratio`, `selectivity`, CML/SML analytics, and time-varying `capm_dynamic` (Kalman filter & Ferson-Schadt OLS).
+- **Higher-Order Comoments**: Sample (`m3_mm`, `m4_mm`), structured (`m2/m3/m4_struct`), shrinkage (`m2/m3/m4_shrink`), and EWMA (`m2/m3/m4_ewma`) estimators with portfolio moments & gradients (`portm2/3/4`, `derportm2/3/4`).
+- **Performance Ratios**: Sharpe (with portfolio `weights`), Probabilistic Sharpe Ratio (raw series or direct stats), Sortino, Information, Treynor, Calmar, Omega, Burke, Skewness-Kurtosis Ratio, Hurst Index, and Smoothing Index.
+- **Summary Tables & Rolling Primitives**: Distributions, correlations, downside risk, drawdowns, daily-to-monthly `table_calendar_returns`, `table_arbitrary`, `table_trailing_periods_rel`, and `apply_rolling` / `apply_fromstart`.
+- **Typed & Built-in Datasets**: PEP 561 `py.typed` inline type annotations and bundled `load_managers()`, `load_edhec()`, and `load_portfolio_bacon()` datasets.
 
 ## Visualization
 
@@ -34,7 +35,7 @@ PyPerfAnalytics includes a comprehensive suite of interactive plotting functions
 - **Performance**: Cumulative Returns, Bar Returns, Drawdown (Underwater), and Performance Summaries.
 - **Risk**: Bar VaR/ES overlays, Risk Confidence Sensitivity, and Histograms with risk markers.
 - **Distribution**: Boxplots, Q-Q Plots, and ECDF (Empirical Cumulative Distribution Function).
-- **Rolling Metrics**: Rolling Performance, Rolling Correlation, and Rolling Regression (Alpha, Beta, R-Squared).
+- **Rolling & Regression Metrics**: Rolling Performance (`chart_rolling_performance`, `charts_rolling_performance`), Rolling Mean (`chart_rolling_mean`), Rolling Correlation, Excess Return Regression (`chart_regression`), and Rolling Regression (Alpha, Beta, R-Squared).
 - **Specialized**: Snail Trails (Rolling Risk-Return), Capture Ratios, ACF/PACF, and Event Studies.
 
 ## Installation
@@ -54,10 +55,8 @@ pip install pyperfanalytics
 import pandas as pd
 import pyperfanalytics as pa
 
-# 1. Load your return data (e.g., monthly returns of a fund and its benchmark)
-# Data should be a pandas Series or DataFrame with a DatetimeIndex
-url = "https://raw.githubusercontent.com/twn39/pyperfanalytics/main/data/managers.csv"
-returns_data = pd.read_csv(url, index_col=0, parse_dates=True)
+# 1. Load bundled return data (e.g., monthly returns of funds and benchmark)
+returns_data = pa.load_managers()
 
 fund_return = returns_data["HAM1"].dropna()
 benchmark_return = returns_data["SP500 TR"].dropna()
@@ -122,15 +121,17 @@ Calculate the annualized return.
 ann_ret = pa.return_annualized(returns, scale=12)
 ```
 
-#### `return_portfolio(R, weights=None, rebalance_on="none", geometric=True)`
-Calculate the returns of a portfolio.
+#### `return_portfolio(R, weights=None, wealth_index=False, contribution=False, geometric=True, rebalance_on="none", value=1.0, verbose=False, rebal_cost=0.0, full_investment=False)`
+Calculate weighted portfolio returns and optional attribution breakdowns.
 - **Parameters**:
     - `R` (*pd.DataFrame*): Returns of individual assets.
-    - `weights` (*list* or *np.array*, optional): Asset weights. Defaults to equal weights.
-    - `rebalance_on` (*str*): Rebalancing frequency: `"none"`, `"months"`, `"quarters"`, `"years"`.
+    - `weights` (*list*, *np.ndarray*, *pd.Series*, or time-indexed *pd.DataFrame*, optional): Static weights or dynamic end-of-period rebalancing weight schedule. Defaults to equal weights.
+    - `rebalance_on` (*str*): Calendar rebalancing frequency for static weights: `"none"`, `"days"`, `"weeks"`, `"months"`, `"quarters"`, `"years"`.
+    - `rebal_cost` (*float* or *array-like*): Proportional transaction cost applied on turnover at each rebalance.
+    - `verbose` (*bool*): If `True`, returns a dictionary containing `returns`, `contribution`, `BOP.Weight`, `EOP.Weight`, `BOP.Value`, `EOP.Value` (and `wealthindex`).
 - **Example**:
 ```python
-port_ret = pa.return_portfolio(returns, weights=[0.6, 0.4], rebalance_on="quarters")
+port_ret = pa.return_portfolio(returns, weights=[0.6, 0.4], rebalance_on="quarters", rebal_cost=0.001)
 ```
 
 ### 2. Risk Metrics

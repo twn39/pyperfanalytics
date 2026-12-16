@@ -4,10 +4,42 @@ pyperfanalytics package
 Submodules
 ----------
 
+pyperfanalytics.capm module
+---------------------------
+
+.. automodule:: pyperfanalytics.capm
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 pyperfanalytics.charts module
 -----------------------------
 
 .. automodule:: pyperfanalytics.charts
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+pyperfanalytics.comoments module
+--------------------------------
+
+.. automodule:: pyperfanalytics.comoments
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+pyperfanalytics.core module
+---------------------------
+
+.. automodule:: pyperfanalytics.core
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+pyperfanalytics.data module
+---------------------------
+
+.. automodule:: pyperfanalytics.data
    :members:
    :show-inheritance:
    :undoc-members:

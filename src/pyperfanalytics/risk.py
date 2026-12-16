@@ -3,7 +3,6 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from scipy.stats import chi2, norm
 
 # Backward-compatibility re-exports from capm and comoments
 from pyperfanalytics.capm import (  # noqa: F401
@@ -122,6 +121,8 @@ def var_gaussian(
     """
     w = _verify_portfolio_args(R, weights, portfolio_method)
     alpha = 1 - p if p >= 0.5 else p
+    from scipy.stats import norm
+
     z = norm.ppf(alpha)
 
     if weights is None or portfolio_method == "single":
@@ -168,6 +169,8 @@ def var_modified(
     r"""
     Calculate Modified (Cornish-Fisher) Value at Risk (VaR), with optional portfolio decomposition.
     """
+    from scipy.stats import norm
+
     w = _verify_portfolio_args(R, weights, portfolio_method)
     alpha = 1 - p if p >= 0.5 else p
     z = norm.ppf(alpha)
@@ -255,6 +258,8 @@ def var_modified(
 
 
 def _var_modified_single_series(s: pd.Series, p: float) -> float:
+    from scipy.stats import norm
+
     s = s.dropna()
     if len(s) == 0:
         return np.nan
@@ -342,6 +347,8 @@ def es_gaussian(
     r"""
     Calculate Gaussian Expected Shortfall (Conditional VaR), with optional portfolio decomposition.
     """
+    from scipy.stats import norm
+
     w = _verify_portfolio_args(R, weights, portfolio_method)
     alpha = 1 - p if p >= 0.5 else p
     z = norm.ppf(alpha)
@@ -390,6 +397,8 @@ def es_modified(
     r"""
     Calculate Modified (Cornish-Fisher) Expected Shortfall, with optional portfolio decomposition.
     """
+    from scipy.stats import norm
+
     w = _verify_portfolio_args(R, weights, portfolio_method)
     alpha = 1 - p if p >= 0.5 else p
     z = norm.ppf(alpha)
@@ -516,6 +525,8 @@ def es_modified(
 
 
 def _es_modified_single_series(s: pd.Series, p: float) -> float:
+    from scipy.stats import norm
+
     s = s.dropna()
     if len(s) == 0:
         return np.nan
@@ -1147,6 +1158,8 @@ def min_track_record(
         if sr <= refSR:
             mtr = np.nan
         else:
+            from scipy.stats import norm
+
             q = norm.ppf(p)
             mtr = 1 + (1 - sk * sr + ((kr - 1) / 4) * sr**2) * (q / (sr - refSR)) ** 2
 
@@ -1317,6 +1330,8 @@ def var_backtest(
 
     exceedances = int(np.sum(r_vals < v_vals)) if invert else int(np.sum(-r_vals > v_vals))
     expected = float(n * alpha)
+
+    from scipy.stats import chi2
 
     if method == "kupiec":
         if exceedances == 0:

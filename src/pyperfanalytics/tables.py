@@ -1,9 +1,9 @@
+import warnings
 from collections.abc import Callable, Sequence
 from typing import Any
 
 import numpy as np
 import pandas as pd
-from scipy.stats import pearsonr, t
 
 from pyperfanalytics.drawdowns import (
     drawdowns,
@@ -199,6 +199,8 @@ def table_capm(
             beta = capm_beta(merged.iloc[:, 0], merged.iloc[:, 1], Rf)
 
             # Use excess returns for correlation and R-squared
+            from scipy.stats import pearsonr
+
             corr, p_val = pearsonr(xRa, xRb)
             r2 = corr**2
 
@@ -492,12 +494,27 @@ def table_calendar_returns(
     if s.empty:
         return pd.DataFrame()
 
-    # Create Year x Month pivot
-    df = s.to_frame()
+    # Create Year x Month pivot (aggregating daily returns to monthly per PA 2.1.0)
+    val_col = s.name or "Returns"
+    df = s.to_frame(name=val_col)
     if not isinstance(df.index, pd.DatetimeIndex):
         dt_index = pd.to_datetime(df.index)
+        df.index = dt_index
     else:
         dt_index = df.index
+
+    scale = _get_scale(s) if isinstance(s.index, pd.DatetimeIndex) and len(s) >= 2 else 12
+    if scale == 252:
+        agg_fn = (lambda x: (1.0 + x).prod() - 1.0) if geometric else (lambda x: x.sum())
+        monthly = df[val_col].resample("ME").apply(lambda x: np.nan if x.empty else agg_fn(x)).dropna()
+        df = monthly.to_frame(name=val_col)
+        dt_index = pd.DatetimeIndex(df.index)
+    elif scale != 12:
+        warnings.warn(
+            f"Data periodicity (scale={scale}) is neither daily nor monthly. Proceeding with caution.",
+            UserWarning,
+            stacklevel=2,
+        )
 
     df["Year"] = dt_index.year
     df["Month"] = dt_index.month
@@ -519,8 +536,13 @@ def table_calendar_returns(
     }
     df["MonthName"] = df["Month"].map(month_map)
 
+    # Aggregate any duplicate Year-Month entries cleanly before pivoting
+    if df.duplicated(subset=["Year", "MonthName"]).any():
+        agg_fn = (lambda x: (1.0 + x).prod() - 1.0) if geometric else (lambda x: x.sum())
+        df = df.groupby(["Year", "MonthName"], as_index=False)[val_col].agg(agg_fn)
+
     # Pivot
-    pivot = df.pivot(index="Year", columns="MonthName", values=s.name or "Returns")
+    pivot = df.pivot(index="Year", columns="MonthName", values=val_col)
 
     # Reorder columns
     ordered_months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -1032,6 +1054,8 @@ def table_correlation(
             y = merged.iloc[:, 1]
             n = len(x)
 
+            from scipy.stats import pearsonr, t
+
             corr, p_val = pearsonr(x, y)
 
             # Confidence interval for Pearson correlation
@@ -1265,6 +1289,8 @@ def table_stats(R: pd.Series | pd.DataFrame, ci: float = 0.95, digits: int = 4) 
         # Confidence Level
         se_mean = sd / np.sqrt(n)
         if n > 1:
+            from scipy.stats import t
+
             # -t.ppf is because we want the positive value of t
             t_crit = -t.ppf((1 - ci) / 2, n - 1)
             lcl = mn - se_mean * t_crit
