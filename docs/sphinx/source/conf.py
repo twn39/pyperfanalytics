@@ -8,6 +8,9 @@ import sys
 
 sys.path.insert(0, os.path.abspath("../../../src"))
 
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _pkg_version
+
 # Copy README.md so it can be included in Sphinx
 readme_path = os.path.abspath("../../../README.md")
 with open(readme_path, encoding="utf-8") as f:
@@ -15,6 +18,7 @@ with open(readme_path, encoding="utf-8") as f:
 
 # Fix paths for Sphinx
 readme_content = readme_content.replace("docs/sphinx/source/charts_gallery.jpg", "charts_gallery.jpg")
+readme_content = readme_content.replace("docs/sphinx/source/api/index.md", "api/index.md")
 readme_content = readme_content.replace("docs/api/index.md", "api/index.md")
 
 with open(os.path.abspath("README.md"), "w", encoding="utf-8") as f:
@@ -27,8 +31,11 @@ project = "PyPerfAnalytics"
 copyright = "2026, Contributors"
 author = "Contributors"
 
-version = "1.1.0"
-release = "1.1.0"
+try:
+    release = _pkg_version("pyperfanalytics")
+except PackageNotFoundError:
+    release = "1.3.0"
+version = release
 
 # -- General configuration ---------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#general-configuration

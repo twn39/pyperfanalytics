@@ -95,8 +95,34 @@ Generic wrapper to chart any performance metric over a rolling window. Matches R
 
 - **Parameters:**
   - `width` (int): Rolling window size.
-  - `FUN` (str): Name of the function to apply (e.g., `"return_annualized"`, `"sharpe_ratio"`).
+  - `FUN` (str or Callable): Metric function name (e.g., `"return_annualized"`, `"sharpe_ratio"`) or Python callable.
 - **Returns:** Time-series line chart.
+
+### `charts_rolling_performance`
+Three-panel rolling dashboard combining Rolling Annualized Return, Rolling Annualized Standard Deviation, and Rolling Annualized Sharpe Ratio. Matches R's `charts.RollingPerformance`.
+
+- **Parameters:**
+  - `R`: `pd.Series` or `pd.DataFrame` of returns.
+  - `width` (int, default `12`): Rolling window size.
+  - `Rf` (float or `pd.Series`, default `0.0`): Risk-free rate.
+- **Returns:** 3-row subplot figure.
+
+### `chart_rolling_mean`
+Charts the rolling mean return with $\pm 2$ rolling standard deviation confidence bands. Matches R's `chart.RollingMean`.
+
+- **Parameters:**
+  - `R`: `pd.Series` or `pd.DataFrame` of returns.
+  - `width` (int, default `12`): Rolling window size.
+- **Returns:** Time-series line chart with shaded confidence band.
+
+### `chart_regression`
+Scatter plot of excess returns of asset(s) `Ra` against benchmark `Rb` overlaid with OLS linear or LOESS regression fits. Matches R's `chart.Regression`.
+
+- **Parameters:**
+  - `Ra`, `Rb`: Asset and benchmark returns.
+  - `Rf` (float or `pd.Series`, default `0.0`): Risk-free rate.
+  - `fit` (str, default `"linear"`): Fit type: `"linear"` (OLS) or `"loess"`.
+- **Returns:** Scatter plot with fitted regression line(s).
 
 ### `chart_rolling_correlation`
 Plots the rolling correlation between two sets of assets. Matches R's `chart.RollingCorrelation`.

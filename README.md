@@ -5,7 +5,7 @@
 [![License: GPL v2+](https://img.shields.io/badge/License-GPL%20v2%2B-blue.svg)](https://www.gnu.org/licenses/old-licenses/gpl-2.0.en.html)
 [![PyPI Version](https://img.shields.io/pypi/v/pyperfanalytics.svg)](https://pypi.org/project/pyperfanalytics/)
 [![PyPI Downloads](https://img.shields.io/pypi/dm/pyperfanalytics.svg)](https://pypi.org/project/pyperfanalytics/)
-[![Python Version](https://img.shields.io/badge/python-3.11--3.14-blue.svg)](https://www.python.org/)
+[![Python Version](https://img.shields.io/badge/python-3.11--3.15-blue.svg)](https://www.python.org/)
 [![R Compatibility](https://img.shields.io/badge/R--Compatibility-100%25-green.svg)](https://github.com/twn39/pyperfanalytics/actions/workflows/test.yml)
 [![Tests](https://img.shields.io/badge/tests-passing-brightgreen.svg)](https://github.com/twn39/pyperfanalytics/actions/workflows/test.yml)
 
@@ -46,6 +46,9 @@ uv pip install pyperfanalytics
 
 # Using pip
 pip install pyperfanalytics
+
+# With optional scikit-learn dependency for Boudt MCD outlier cleaning (`return_clean(method="boudt")`)
+pip install "pyperfanalytics[boudt]"
 ```
 
 
@@ -96,7 +99,7 @@ fig.show()
 
 ## API Reference
 
-A detailed, module-by-module API documentation with function signatures, parameter descriptions, and code examples is available in the [Docs Directory](api/index.md). Below is a quick overview of some commonly used functions.
+A detailed, module-by-module API documentation with function signatures, parameter descriptions, and code examples is available in the [Docs Directory](docs/sphinx/source/api/index.md). Below is a quick overview of some commonly used functions.
 
 ### 1. Returns & Portfolio Management
 
@@ -146,14 +149,13 @@ Calculate the maximum peak-to-trough loss.
 mdd = pa.max_drawdown(returns)
 ```
 
-#### `var_modified(R, p=0.95)`
-Calculate Modified (Cornish-Fisher) Value at Risk (VaR). Adjusts for skewness and kurtosis.
-- **Parameters**:
-    - `R` (*pd.Series* or *pd.DataFrame*): Asset returns.
-    - `p` (*float*): Confidence level (default 0.95).
+#### `var(R, p=0.95, method="modified", clean="none", invert=False)` & `var_backtest(R, VaR, p=0.95)`
+Unified Value at Risk (`var`) and Expected Shortfall (`es` / `cvar` / `etl`) entrypoints supporting `"historical"`, `"gaussian"`, and `"modified"` (Cornish-Fisher) methods, optional `"boudt"`/`"geltner"` cleaning, and Kupiec POF / R `prop_test` backtesting.
 - **Example**:
 ```python
-m_var = pa.var_modified(returns, p=0.99)
+v95 = pa.var(returns, p=0.95, method="modified")
+bt = pa.var_backtest(returns, v95, p=0.95, method="kupiec")
+sd_comp = pa.std_dev(returns_df, weights=[0.5, 0.5], portfolio_method="component")
 ```
 
 #### `tracking_error(Ra, Rb, scale=None)`
@@ -221,6 +223,25 @@ Calculate Up and Down Capture ratios relative to a benchmark.
 - **Example**:
 ```python
 capture_table = pa.table_capture_ratios(returns, benchmark)
+```
+
+### 5. CAPM, Market Timing & Higher-Order Comoments
+
+#### `capm_beta_bull`, `capm_beta_bear`, `timing_ratio` & `capm_dynamic`
+Single-factor CAPM analytics (bull/bear conditional betas, selectivity, CML/SML) and time-varying parameter CAPM via Kalman Filter or Ferson-Schadt OLS.
+- **Example**:
+```python
+tr = pa.timing_ratio(fund_return, benchmark_return, Rf=risk_free_rate)
+tvp = pa.capm_dynamic(fund_return, benchmark_return, Rf=risk_free_rate, method="kalman")
+```
+
+#### `m2/m3/m4_shrink`, `m2/m3/m4_struct` & `m2/m3/m4_ewma`
+High-order covariance, coskewness, and cokurtosis estimation with optimal multi-target shrinkage and RiskMetrics EWMA recursion.
+- **Example**:
+```python
+edhec = pa.load_edhec().iloc[:, :4]
+m2_dyn = pa.m2_ewma(edhec, lambda_=0.94)
+m4_sh = pa.m4_shrink(edhec, targets=[1, 2, 4])["M4sh"]
 ```
 
 ## Verification
