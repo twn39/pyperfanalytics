@@ -1,3 +1,6 @@
+from collections.abc import Callable, Sequence
+from typing import Any
+
 import numpy as np
 import pandas as pd
 from scipy.stats import pearsonr, t
@@ -1457,4 +1460,169 @@ table_monthly_returns = table_stats
 # Additional Aliases
 table_sfm = table_capm
 table_trailing_periods = table_rolling_periods
+
+
+def _extract_table_scalar(val: Any) -> float:
+    if isinstance(val, pd.DataFrame):
+        return float(val.iloc[0, 0])
+    if isinstance(val, pd.Series):
+        return float(val.iloc[0])
+    return float(val)
+
+
+def table_arbitrary(
+    R: pd.Series | pd.DataFrame,
+    metrics: Sequence[str | Callable[..., Any]],
+    metrics_names: Sequence[str] | None = None,
+    digits: int | None = 4,
+    **kwargs: Any,
+) -> pd.DataFrame:
+    r"""
+    Create a table of arbitrary metrics across one or more return series (R's ``table.Arbitrary``).
+
+    Prefer passing callables (or ``functools.partial`` to bind metric-specific parameters
+    without cross-metric ``**kwargs`` collisions). Built-in metric name strings such as
+    ``"mean"``, ``"sd"``, ``"return_annualized"``, ``"std_dev_annualized"``,
+    ``"sharpe_ratio"``, ``"max_drawdown"``, ``"sortino_ratio"``, ``"calmar_ratio"``
+    are also accepted.
+    """
+    r_df = R.to_frame() if isinstance(R, pd.Series) else R
+    builtin_map: dict[str, Callable[..., Any]] = {
+        "mean": lambda s, **kw: s.dropna().mean(),
+        "sd": lambda s, **kw: s.dropna().std(),
+        "std": lambda s, **kw: s.dropna().std(),
+        "return_annualized": return_annualized,
+        "std_dev_annualized": std_dev_annualized,
+        "sharpe_ratio": sharpe_ratio,
+        "sortino_ratio": sortino_ratio,
+        "max_drawdown": max_drawdown,
+        "calmar_ratio": calmar_ratio,
+        "omega_ratio": omega_ratio,
+        "var_historical": var_historical,
+        "var_modified": var_modified,
+        "es_historical": es_historical,
+        "es_modified": es_modified,
+    }
+
+    resolved: list[tuple[str, Callable[..., Any]]] = []
+    for i, m in enumerate(metrics):
+        if callable(m):
+            default_name = getattr(m, "__name__", f"metric_{i}")
+            label = metrics_names[i] if (metrics_names is not None and i < len(metrics_names)) else default_name
+            resolved.append((label, m))
+        elif isinstance(m, str):
+            fn = builtin_map.get(m)
+            if fn is None:
+                series_attr = getattr(pd.Series, m, None)
+                if callable(series_attr):
+                    fn = lambda s, _attr=m, **kw: getattr(s.dropna(), _attr)()  # noqa: E731
+                else:
+                    raise ValueError(f"Unknown metric {m!r} in table_arbitrary.")
+            label = metrics_names[i] if (metrics_names is not None and i < len(metrics_names)) else m
+            resolved.append((label, fn))
+        else:
+            raise TypeError(f"Metric must be a callable or str, got {type(m).__name__}.")
+
+    row_names = [label for label, _ in resolved]
+    rows: list[list[float]] = []
+    for _label, fn in resolved:
+        row_vals: list[float] = []
+        for col in r_df.columns:
+            s = r_df[col].dropna()
+            if s.empty:
+                row_vals.append(np.nan)
+                continue
+            try:
+                val = fn(s, **kwargs) if kwargs else fn(s)
+                row_vals.append(_extract_table_scalar(val))
+            except (ValueError, ZeroDivisionError, FloatingPointError):
+                row_vals.append(np.nan)
+        rows.append(row_vals)
+
+    res_df = pd.DataFrame(rows, index=row_names, columns=r_df.columns)
+    return res_df.round(digits) if digits is not None else res_df
+
+
+def table_trailing_periods_rel(
+    R: pd.Series | pd.DataFrame,
+    Rb: pd.Series | pd.DataFrame,
+    periods: Sequence[int] | None = None,
+    funcs: Sequence[str | Callable[..., Any]] | None = None,
+    funcs_names: Sequence[str] | None = None,
+    digits: int = 4,
+    **kwargs: Any,
+) -> pd.DataFrame:
+    r"""
+    Relative Trailing Periods Summary against benchmark(s) ``Rb`` (R's ``table.TrailingPeriodsRel``).
+    """
+    r_df = R.to_frame() if isinstance(R, pd.Series) else R
+    rb_df = Rb.to_frame() if isinstance(Rb, pd.Series) else Rb
+
+    if periods is None:
+        periods = [p for p in (12, 36, 60) if p < len(r_df)]
+        if not periods:
+            periods = [len(r_df)]
+    if funcs is None:
+        funcs = ["cor", "capm_beta"]
+    if funcs_names is None or len(funcs_names) != len(funcs):
+        if funcs_names is None and list(funcs) == ["cor", "capm_beta"]:
+            funcs_names = ["Correlation", "Beta"]
+        else:
+            funcs_names = [getattr(f, "__name__", str(f)) for f in funcs]
+
+    rel_map: dict[str, Callable[..., Any]] = {
+        "cor": lambda a, b, **kw: float(a.corr(b)),
+        "corr": lambda a, b, **kw: float(a.corr(b)),
+        "capm_beta": capm_beta,
+        "CAPM.beta": capm_beta,
+        "capm_alpha": capm_alpha,
+        "CAPM.alpha": capm_alpha,
+        "active_premium": active_premium,
+        "tracking_error": tracking_error,
+        "information_ratio": information_ratio,
+        "up_capture": up_capture,
+        "down_capture": down_capture,
+    }
+
+    resolved: list[tuple[str, Callable[..., Any]]] = []
+    for f, name in zip(funcs, funcs_names, strict=True):
+        if callable(f):
+            resolved.append((name, f))
+        elif isinstance(f, str):
+            fn = rel_map.get(f)
+            if fn is None:
+                raise ValueError(f"Unknown relative function {f!r} in table_trailing_periods_rel.")
+            resolved.append((name, fn))
+        else:
+            raise TypeError(f"Function must be callable or str, got {type(f).__name__}.")
+
+    scale = _get_scale(r_df)
+    scale_map = {252: "day", 52: "week", 12: "month", 4: "quarter", 1: "year"}
+    scale_str = scale_map.get(scale, "period")
+
+    row_names: list[str] = []
+    rows: list[list[float]] = []
+
+    for rb_col in rb_df.columns:
+        for label, fn in resolved:
+            for p in periods:
+                row_names.append(f"Last {p} {scale_str} {label} to {rb_col}")
+                row_vals: list[float] = []
+                for ra_col in r_df.columns:
+                    merged = pd.concat([r_df[ra_col], rb_df[rb_col]], axis=1).dropna()
+                    if len(merged) < p:
+                        row_vals.append(np.nan)
+                        continue
+                    tail = merged.tail(p)
+                    try:
+                        val = fn(tail.iloc[:, 0], tail.iloc[:, 1], **kwargs) if kwargs else fn(
+                            tail.iloc[:, 0], tail.iloc[:, 1]
+                        )
+                        row_vals.append(_extract_table_scalar(val))
+                    except (ValueError, ZeroDivisionError, FloatingPointError):
+                        row_vals.append(np.nan)
+                rows.append(row_vals)
+
+    return pd.DataFrame(rows, index=row_names, columns=r_df.columns).round(digits)
+
 

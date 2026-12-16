@@ -2742,3 +2742,201 @@ def m4_shrink(R, targets=1, f=None, as_mat=True):
     if as_mat:
         return {"M4sh": _m4_vec_to_mat(M4sh, N_assets), "lambda": lambda_weights, "A": A, "b": b}
     return {"M4sh": M4sh, "lambda": lambda_weights, "A": A, "b": b}
+
+
+# ---------------------------------------------------------------------------
+# Public comoment matrix <-> unique-vector converters
+# ---------------------------------------------------------------------------
+m3_mat2vec = _m3_mat_to_vec
+m3_vec2mat = _m3_vec_to_mat
+m4_mat2vec = _m4_mat_to_vec
+m4_vec2mat = _m4_vec_to_mat
+
+
+# ---------------------------------------------------------------------------
+# Sample comoment estimators: M3.MM & M4.MM
+# ---------------------------------------------------------------------------
+def _to_2d_array(R: pd.Series | pd.DataFrame | np.ndarray) -> np.ndarray:
+    arr = R.to_numpy(dtype=float) if isinstance(R, (pd.Series, pd.DataFrame)) else np.asarray(R, dtype=float)
+    if arr.ndim == 1:
+        return arr[:, np.newaxis]
+    return arr
+
+
+def m3_mm(
+    R: pd.Series | pd.DataFrame | np.ndarray,
+    unbiased: bool = False,
+    as_mat: bool = True,
+    mu: np.ndarray | list[float] | pd.Series | None = None,
+) -> np.ndarray:
+    r"""
+    Calculate the sample coskewness matrix or unique-element vector (R's ``M3.MM``).
+    """
+    x = _to_2d_array(R)
+    nn, pp = x.shape
+    mu_arr = np.mean(x, axis=0) if mu is None else np.asarray(mu, dtype=float).ravel()
+    xc = x - mu_arr[np.newaxis, :]
+
+    if unbiased:
+        if nn < 3:
+            raise ValueError("R should have at least 3 observations for unbiased M3.MM.")
+        cc = nn / ((nn - 1.0) * (nn - 2.0))
+    else:
+        cc = 1.0 / nn
+
+    kron2 = np.einsum("ti,tj->tij", xc, xc).reshape(nn, pp * pp)
+    m3_mat = cc * (xc.T @ kron2)
+    return m3_mat if as_mat else _m3_mat_to_vec(m3_mat, pp)
+
+
+def m4_mm(
+    R: pd.Series | pd.DataFrame | np.ndarray,
+    as_mat: bool = True,
+    mu: np.ndarray | list[float] | pd.Series | None = None,
+) -> np.ndarray:
+    r"""
+    Calculate the sample cokurtosis matrix or unique-element vector (R's ``M4.MM``).
+    """
+    x = _to_2d_array(R)
+    nn, pp = x.shape
+    mu_arr = np.mean(x, axis=0) if mu is None else np.asarray(mu, dtype=float).ravel()
+    xc = x - mu_arr[np.newaxis, :]
+
+    kron3 = np.einsum("ti,tj,tk->tijk", xc, xc, xc).reshape(nn, pp * pp * pp)
+    m4_mat = (xc.T @ kron3) / nn
+    return m4_mat if as_mat else _m4_mat_to_vec(m4_mat, pp)
+
+
+# ---------------------------------------------------------------------------
+# EWMA dynamic comoment estimators: M2.ewma, M3.ewma, M4.ewma
+# ---------------------------------------------------------------------------
+def _ewma_weights(nn: int, decay: float) -> np.ndarray:
+    if decay > 1.0 - 1e-7:
+        return np.full(nn, 1.0 / nn, dtype=float)
+    exponents = np.arange(nn - 1, -1, -1, dtype=float)
+    return ((1.0 - decay) / (1.0 - decay**nn)) * (decay**exponents)
+
+
+def m2_ewma(
+    R: pd.Series | pd.DataFrame | np.ndarray,
+    lambda_: float = 0.97,
+    last_m2: np.ndarray | None = None,
+    lambda_var: float | None = None,
+) -> np.ndarray:
+    r"""
+    Calculate the EWMA covariance matrix (R's ``M2.ewma``).
+
+    Note: Following RiskMetrics and R's ``PerformanceAnalytics::M2.ewma``, ``R`` is
+    assumed to have zero mean (no centering is performed).
+    """
+    x = _to_2d_array(R)
+    nn, pp = x.shape
+
+    if last_m2 is None:
+        w = _ewma_weights(nn, lambda_)
+        xc = x * np.sqrt(w)[:, np.newaxis]
+        m2 = xc.T @ xc
+
+        if lambda_var is not None:
+            sd_lam = np.sqrt(np.diag(m2))
+            inv_sd = np.where(sd_lam > 0.0, 1.0 / sd_lam, 0.0)
+            r2 = (inv_sd[:, None] * m2) * inv_sd[None, :]
+            w_var = _ewma_weights(nn, lambda_var)
+            sd_var = np.sqrt(np.sum((x**2) * w_var[:, np.newaxis], axis=0))
+            m2 = (sd_var[:, None] * r2) * sd_var[None, :]
+        return m2
+
+    # Incremental update from last_m2
+    if pp == 1 and x.shape[0] > 1 and last_m2.shape[0] == x.shape[0]:
+        x = x.T
+        nn = 1
+    m2 = np.asarray(last_m2, dtype=float).copy()
+    for tt in range(nn):
+        xn = x[tt : tt + 1, :]
+        m2 = (1.0 - lambda_) * (xn.T @ xn) + lambda_ * m2
+    return m2
+
+
+def m3_ewma(
+    R: pd.Series | pd.DataFrame | np.ndarray,
+    lambda_: float = 0.97,
+    last_m3: np.ndarray | None = None,
+    as_mat: bool = True,
+    lambda_var: float | None = None,
+) -> np.ndarray:
+    r"""
+    Calculate the EWMA coskewness matrix or unique vector (R's ``M3.ewma``).
+
+    Note: Assumes zero-mean returns ``R`` (matching R's ``PerformanceAnalytics``).
+    """
+    x = _to_2d_array(R)
+    nn, pp = x.shape
+
+    if last_m3 is None:
+        w = _ewma_weights(nn, lambda_)
+        kron2 = np.einsum("ti,tj->tij", x, x).reshape(nn, pp * pp)
+        m3_mat = (x * w[:, np.newaxis]).T @ kron2
+
+        if lambda_var is not None:
+            sd_lam = np.sqrt(np.sum((x**2) * w[:, np.newaxis], axis=0))
+            w_var = _ewma_weights(nn, lambda_var)
+            sd_var = np.sqrt(np.sum((x**2) * w_var[:, np.newaxis], axis=0))
+            ratio = np.where(sd_lam > 0.0, sd_var / sd_lam, 0.0)
+            scale3 = np.einsum("i,j,k->ijk", ratio, ratio, ratio).reshape(pp, pp * pp)
+            m3_mat = m3_mat * scale3
+
+        return m3_mat if as_mat else _m3_mat_to_vec(m3_mat, pp)
+
+    last_arr = np.asarray(last_m3, dtype=float)
+    if pp == 1 and nn > 1 and (last_arr.ndim == 2 and last_arr.shape[0] == nn):
+        x = x.T
+        nn, pp = x.shape
+    m3_vec = _m3_mat_to_vec(last_arr, pp) if last_arr.ndim == 2 and last_arr.shape[0] == pp else last_arr.ravel().copy()
+    zeros = np.zeros(pp, dtype=float)
+    for tt in range(nn):
+        new_m3 = m3_mm(x[tt : tt + 1, :], as_mat=False, mu=zeros)
+        m3_vec = (1.0 - lambda_) * new_m3 + lambda_ * m3_vec
+    return _m3_vec_to_mat(m3_vec, pp) if as_mat else m3_vec
+
+
+def m4_ewma(
+    R: pd.Series | pd.DataFrame | np.ndarray,
+    lambda_: float = 0.97,
+    last_m4: np.ndarray | None = None,
+    as_mat: bool = True,
+    lambda_var: float | None = None,
+) -> np.ndarray:
+    r"""
+    Calculate the EWMA cokurtosis matrix or unique vector (R's ``M4.ewma``).
+
+    Note: Assumes zero-mean returns ``R`` (matching R's ``PerformanceAnalytics``).
+    """
+    x = _to_2d_array(R)
+    nn, pp = x.shape
+
+    if last_m4 is None:
+        w = _ewma_weights(nn, lambda_)
+        kron3 = np.einsum("ti,tj,tk->tijk", x, x, x).reshape(nn, pp * pp * pp)
+        m4_mat = (x * w[:, np.newaxis]).T @ kron3
+
+        if lambda_var is not None:
+            sd_lam = np.sqrt(np.sum((x**2) * w[:, np.newaxis], axis=0))
+            w_var = _ewma_weights(nn, lambda_var)
+            sd_var = np.sqrt(np.sum((x**2) * w_var[:, np.newaxis], axis=0))
+            ratio = np.where(sd_lam > 0.0, sd_var / sd_lam, 0.0)
+            scale4 = np.einsum("i,j,k,l->ijkl", ratio, ratio, ratio, ratio).reshape(pp, pp * pp * pp)
+            m4_mat = m4_mat * scale4
+
+        return m4_mat if as_mat else _m4_mat_to_vec(m4_mat, pp)
+
+    last_arr = np.asarray(last_m4, dtype=float)
+    if pp == 1 and nn > 1 and (last_arr.ndim == 2 and last_arr.shape[0] == nn):
+        x = x.T
+        nn, pp = x.shape
+    m4_vec = _m4_mat_to_vec(last_arr, pp) if last_arr.ndim == 2 and last_arr.shape[0] == pp else last_arr.ravel().copy()
+    zeros = np.zeros(pp, dtype=float)
+    for tt in range(nn):
+        new_m4 = m4_mm(x[tt : tt + 1, :], as_mat=False, mu=zeros)
+        m4_vec = (1.0 - lambda_) * new_m4 + lambda_ * m4_vec
+    return _m4_vec_to_mat(m4_vec, pp) if as_mat else m4_vec
+

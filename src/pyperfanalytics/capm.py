@@ -9,6 +9,49 @@ from pyperfanalytics.core import return_excess
 from pyperfanalytics.utils import _get_scale
 
 
+def _capm_beta_core(
+    Ra: pd.Series | pd.DataFrame,
+    Rb: pd.Series | pd.DataFrame,
+    Rf: float | pd.Series | pd.DataFrame = 0,
+    subset: str | None = None,
+) -> float | pd.Series | pd.DataFrame:
+    ra_df = Ra.to_frame() if isinstance(Ra, pd.Series) else Ra
+    rb_df = Rb.to_frame() if isinstance(Rb, pd.Series) else Rb
+
+    xRa = return_excess(ra_df, Rf)
+    xRb = return_excess(rb_df, Rf)
+
+    ra_cols = xRa.columns
+    rb_cols = xRb.columns
+
+    results = []
+    for rb_col in rb_cols:
+        col_results = []
+        for ra_col in ra_cols:
+            merged = pd.concat([xRa[ra_col], xRb[rb_col]], axis=1).dropna()
+            if subset == "bull":
+                merged = merged[merged.iloc[:, 1] > 0]
+            elif subset == "bear":
+                merged = merged[merged.iloc[:, 1] < 0]
+
+            if len(merged) < 2:
+                col_results.append(np.nan)
+                continue
+
+            cov_mat = np.cov(merged.iloc[:, 0], merged.iloc[:, 1])
+            var_b = cov_mat[1, 1]
+            col_results.append(float(cov_mat[0, 1] / var_b) if var_b != 0 else np.nan)
+        results.append(col_results)
+
+    res_df = pd.DataFrame(results, index=rb_cols, columns=ra_cols)
+
+    if len(ra_cols) == 1 and len(rb_cols) == 1:
+        return float(res_df.iloc[0, 0])
+    if len(rb_cols) == 1:
+        return res_df.iloc[0]
+    return res_df
+
+
 def capm_beta(
     Ra: pd.Series | pd.DataFrame, Rb: pd.Series | pd.DataFrame, Rf: float | pd.Series | pd.DataFrame = 0
 ) -> float | pd.Series | pd.DataFrame:
@@ -39,51 +82,53 @@ def capm_beta(
     float, pd.Series, or pd.DataFrame
         CAPM Beta value(s).
     r"""
-    # Standardize inputs
-    if isinstance(Ra, pd.Series):
-        ra_df = Ra.to_frame()
-    else:
-        ra_df = Ra
+    return _capm_beta_core(Ra, Rb, Rf=Rf, subset=None)
 
-    if isinstance(Rb, pd.Series):
-        rb_df = Rb.to_frame()
-    else:
-        rb_df = Rb
 
-    xRa = return_excess(ra_df, Rf)
-    xRb = return_excess(rb_df, Rf)
+sfm_beta = capm_beta
 
-    ra_cols = xRa.columns
-    rb_cols = xRb.columns
 
-    results = []
-    for rb_col in rb_cols:
-        col_results = []
-        for ra_col in ra_cols:
-            a = xRa[ra_col]
-            b = xRb[rb_col]
+def capm_beta_bull(
+    Ra: pd.Series | pd.DataFrame, Rb: pd.Series | pd.DataFrame, Rf: float | pd.Series | pd.DataFrame = 0
+) -> float | pd.Series | pd.DataFrame:
+    r"""
+    Calculate conditional CAPM Beta for up (bull) markets where benchmark excess return > 0.
+    """
+    return _capm_beta_core(Ra, Rb, Rf=Rf, subset="bull")
 
-            # Align xRa and xRb by pairwise deletion
-            merged = pd.concat([a, b], axis=1).dropna()
-            if merged.empty or len(merged) < 2:
-                col_results.append(np.nan)
-                continue
 
-            # beta = cov(ra, rb) / var(rb)
-            # R's CAPM.beta uses sample covariance/variance (ddof=1)
-            cov_mat = np.cov(merged.iloc[:, 0], merged.iloc[:, 1])
-            beta = cov_mat[0, 1] / cov_mat[1, 1]
-            col_results.append(beta)
-        results.append(col_results)
+sfm_beta_bull = capm_beta_bull
 
-    res_df = pd.DataFrame(results, index=rb_cols, columns=ra_cols)
 
-    if len(ra_cols) == 1 and len(rb_cols) == 1:
-        return res_df.iloc[0, 0]
-    elif len(rb_cols) == 1:
-        return res_df.iloc[0]
-    else:
-        return res_df
+def capm_beta_bear(
+    Ra: pd.Series | pd.DataFrame, Rb: pd.Series | pd.DataFrame, Rf: float | pd.Series | pd.DataFrame = 0
+) -> float | pd.Series | pd.DataFrame:
+    r"""
+    Calculate conditional CAPM Beta for down (bear) markets where benchmark excess return < 0.
+    """
+    return _capm_beta_core(Ra, Rb, Rf=Rf, subset="bear")
+
+
+sfm_beta_bear = capm_beta_bear
+
+
+def timing_ratio(
+    Ra: pd.Series | pd.DataFrame, Rb: pd.Series | pd.DataFrame, Rf: float | pd.Series | pd.DataFrame = 0
+) -> float | pd.Series | pd.DataFrame:
+    r"""
+    Calculate the Timing Ratio: ``capm_beta_bull / capm_beta_bear``.
+
+    Note: Interpret with caution when ``beta_bear <= 0`` (e.g. negatively correlated
+    hedging assets), as the sign of the ratio flips.
+    """
+    b_bull = capm_beta_bull(Ra, Rb, Rf=Rf)
+    b_bear = capm_beta_bear(Ra, Rb, Rf=Rf)
+    if isinstance(b_bull, (pd.Series, pd.DataFrame)) or isinstance(b_bear, (pd.Series, pd.DataFrame)):
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return b_bull / b_bear
+    if b_bear == 0 or np.isnan(b_bear) or np.isnan(b_bull):
+        return float("nan")
+    return float(b_bull / b_bear)
 
 
 def specific_risk(
@@ -1189,4 +1234,20 @@ def capm_epsilon(
 
 
 sfm_epsilon = capm_epsilon
+sfm_alpha = capm_alpha
+sfm_jensen_alpha = jensen_alpha
+sfm_dynamic = capm_dynamic
+
+
+def selectivity(
+    Ra: pd.Series | pd.DataFrame,
+    Rb: pd.Series | pd.DataFrame,
+    Rf: float | pd.Series | pd.DataFrame = 0,
+    scale: int | None = None,
+) -> float | pd.Series | pd.DataFrame:
+    r"""
+    Calculate Selectivity of the return distribution (equivalent to Jensen's Alpha).
+    """
+    return jensen_alpha(Ra, Rb, Rf=Rf, scale=scale)
+
 

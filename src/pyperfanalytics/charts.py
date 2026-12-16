@@ -579,23 +579,9 @@ def chart_rolling_performance(
         except (TypeError, ValueError):
             pass
 
-    results = pd.DataFrame(index=R.index)
+    from pyperfanalytics.utils import apply_rolling
 
-    for col in R.columns:
-        series = R[col]
-        # Custom rolling apply because some functions need the whole series or extra args
-        rolling_vals = []
-        for i in range(len(series)):
-            if i < width - 1:
-                rolling_vals.append(np.nan)
-            else:
-                window = series.iloc[i - width + 1 : i + 1]
-                # Pass kwargs (like scale, geometric, etc.)
-                val = func(window, **call_kwargs)
-                if isinstance(val, (pd.Series, pd.DataFrame)):
-                    val = val.iloc[0]
-                rolling_vals.append(val)
-        results[col] = rolling_vals
+    results = apply_rolling(R, width=width, func=func, **call_kwargs)
 
     fig = go.Figure()
     for i, col in enumerate(results.columns):
@@ -2369,3 +2355,251 @@ def chart_scatter(
         fig.update_traces(line=dict(color="red", width=1), selector=dict(mode="lines"))
 
     return fig
+
+
+_DEFAULT_COLORS = [
+    "#1f77b4",
+    "#ff7f0e",
+    "#2ca02c",
+    "#d62728",
+    "#9467bd",
+    "#8c564b",
+    "#e377c2",
+    "#7f7f7f",
+    "#bcbd22",
+    "#17becf",
+]
+
+
+def _get_colors(colorset: list[str] | None) -> list[str]:
+    return colorset if colorset else _DEFAULT_COLORS
+
+
+def chart_rolling_mean(
+    R: pd.Series | pd.DataFrame,
+    width: int = 12,
+    main: str | None = None,
+    colorset: list[str] | None = None,
+    **kwargs,
+) -> go.Figure:
+    r"""
+    Chart rolling mean return with +/- 2 rolling standard deviation confidence bands
+    (aligned with R's ``chart.RollingMean``).
+    """
+    s = R.iloc[:, 0] if isinstance(R, pd.DataFrame) else R
+    col_name = str(s.name) if s.name is not None else "Asset"
+
+    roll_mean = s.rolling(window=width).mean()
+    roll_sd = s.rolling(window=width).std()
+    upper = roll_mean + 2.0 * roll_sd
+    lower = roll_mean - 2.0 * roll_sd
+
+    colors = _get_colors(colorset)
+    line_color = colors[0]
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=upper.index,
+            y=upper.values,
+            mode="lines",
+            line=dict(color="rgba(128,128,128,0.4)", dash="dash", width=1),
+            name="Upper (+2 SD)",
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=lower.index,
+            y=lower.values,
+            mode="lines",
+            line=dict(color="rgba(128,128,128,0.4)", dash="dash", width=1),
+            fill="tonexty",
+            fillcolor="rgba(128,128,128,0.12)",
+            name="Lower (-2 SD)",
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=roll_mean.index,
+            y=roll_mean.values,
+            mode="lines",
+            line=dict(color=line_color, width=2),
+            name=f"{col_name} ({width}-period Mean)",
+        )
+    )
+    fig.add_hline(y=0, line_dash="dot", line_color="gray", opacity=0.5)
+    fig.update_layout(
+        title=main or f"Rolling {width}-Period Mean Return ({col_name})",
+        xaxis_title="Date",
+        yaxis_title="Return",
+        yaxis_tickformat=".2%",
+        template="plotly_white",
+        hovermode="x unified",
+        **kwargs,
+    )
+    return fig
+
+
+def chart_regression(
+    Ra: pd.Series | pd.DataFrame,
+    Rb: pd.Series | pd.DataFrame,
+    Rf: float | pd.Series = 0.0,
+    fit: str = "linear",
+    main: str | None = None,
+    colorset: list[str] | None = None,
+    **kwargs,
+) -> go.Figure:
+    r"""
+    Chart excess return scatter of asset(s) ``Ra`` against benchmark ``Rb`` with
+    regression fit line(s) (``fit="linear"`` or ``"loess"``; aligned with R's ``chart.Regression``).
+    """
+    from pyperfanalytics.core import return_excess
+
+    ra_df = Ra.to_frame() if isinstance(Ra, pd.Series) else Ra
+    rb_s = Rb.iloc[:, 0] if isinstance(Rb, pd.DataFrame) else Rb
+    rb_name = str(rb_s.name) if rb_s.name is not None else "Benchmark"
+
+    x_ra = return_excess(ra_df, Rf)
+    x_rb = return_excess(rb_s, Rf)
+    colors = _get_colors(colorset)
+
+    fig = go.Figure()
+    for idx, col in enumerate(x_ra.columns):
+        merged = pd.concat([x_rb, x_ra[col]], axis=1).dropna()
+        if merged.empty:
+            continue
+        xv = merged.iloc[:, 0].to_numpy(dtype=float)
+        yv = merged.iloc[:, 1].to_numpy(dtype=float)
+        color = colors[idx % len(colors)]
+
+        fig.add_trace(
+            go.Scatter(
+                x=xv,
+                y=yv,
+                mode="markers",
+                marker=dict(color=color, opacity=0.65, size=6),
+                name=str(col),
+            )
+        )
+
+        if len(xv) >= 2:
+            order = np.argsort(xv)
+            x_sorted = xv[order]
+            if fit == "linear":
+                slope, intercept = np.polyfit(xv, yv, 1)
+                y_fit = slope * x_sorted + intercept
+                fit_label = f"{col} OLS (β={slope:.2f})"
+            elif fit == "loess":
+                from statsmodels.nonparametric.smoothers_lowess import lowess
+
+                smoothed = lowess(yv, xv, return_sorted=True)
+                x_sorted = smoothed[:, 0]
+                y_fit = smoothed[:, 1]
+                fit_label = f"{col} LOESS"
+            else:
+                raise ValueError(f"Unknown fit method: {fit!r}. Expected 'linear' or 'loess'.")
+
+            fig.add_trace(
+                go.Scatter(
+                    x=x_sorted,
+                    y=y_fit,
+                    mode="lines",
+                    line=dict(color=color, width=2),
+                    name=fit_label,
+                )
+            )
+
+    fig.add_hline(y=0, line_dash="dot", line_color="gray", opacity=0.5)
+    fig.add_vline(x=0, line_dash="dot", line_color="gray", opacity=0.5)
+    fig.update_layout(
+        title=main or f"Excess Return Regression vs {rb_name}",
+        xaxis_title=f"{rb_name} Excess Return",
+        yaxis_title="Asset Excess Return",
+        xaxis_tickformat=".1%",
+        yaxis_tickformat=".1%",
+        template="plotly_white",
+        **kwargs,
+    )
+    return fig
+
+
+def charts_rolling_performance(
+    R: pd.Series | pd.DataFrame,
+    width: int = 12,
+    Rf: float | pd.Series = 0.0,
+    main: str | None = None,
+    colorset: list[str] | None = None,
+    **kwargs,
+) -> go.Figure:
+    r"""
+    Three-panel rolling performance summary: Rolling Annualized Return,
+    Rolling Annualized Standard Deviation, and Rolling Annualized Sharpe Ratio
+    (aligned with R's ``charts.RollingPerformance``).
+    """
+    from pyperfanalytics.core import return_annualized, std_dev_annualized
+    from pyperfanalytics.returns import sharpe_ratio
+    from pyperfanalytics.utils import _get_scale, apply_rolling
+
+    r_df = R.to_frame() if isinstance(R, pd.Series) else R
+    scale = _get_scale(r_df) if isinstance(r_df.index, pd.DatetimeIndex) else 12
+    colors = _get_colors(colorset)
+
+    roll_ret = apply_rolling(r_df, width=width, func=return_annualized, scale=scale)
+    roll_sd = apply_rolling(r_df, width=width, func=std_dev_annualized, scale=scale)
+    roll_sr = apply_rolling(r_df, width=width, func=sharpe_ratio, Rf=Rf, annualize=True, scale=scale)
+
+    fig = make_subplots(
+        rows=3,
+        cols=1,
+        shared_xaxes=True,
+        vertical_spacing=0.07,
+        subplot_titles=(
+            f"Rolling {width}-Period Annualized Return",
+            f"Rolling {width}-Period Annualized Std Dev",
+            f"Rolling {width}-Period Annualized Sharpe Ratio",
+        ),
+    )
+
+    for idx, col in enumerate(r_df.columns):
+        color = colors[idx % len(colors)]
+        fig.add_trace(
+            go.Scatter(x=roll_ret.index, y=roll_ret[col], mode="lines", name=str(col), line=dict(color=color)),
+            row=1,
+            col=1,
+        )
+        fig.add_trace(
+            go.Scatter(
+                x=roll_sd.index,
+                y=roll_sd[col],
+                mode="lines",
+                name=str(col),
+                line=dict(color=color),
+                showlegend=False,
+            ),
+            row=2,
+            col=1,
+        )
+        fig.add_trace(
+            go.Scatter(
+                x=roll_sr.index,
+                y=roll_sr[col],
+                mode="lines",
+                name=str(col),
+                line=dict(color=color),
+                showlegend=False,
+            ),
+            row=3,
+            col=1,
+        )
+
+    fig.update_yaxes(tickformat=".1%", row=1, col=1)
+    fig.update_yaxes(tickformat=".1%", row=2, col=1)
+    fig.update_layout(
+        title=main or f"Rolling {width}-Period Performance",
+        height=750,
+        template="plotly_white",
+        hovermode="x unified",
+        **kwargs,
+    )
+    return fig
+

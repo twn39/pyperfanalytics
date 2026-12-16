@@ -1,4 +1,5 @@
 import warnings
+from typing import Literal, overload
 
 import numpy as np
 import pandas as pd
@@ -7,6 +8,8 @@ from pyperfanalytics.capm import (  # noqa: F401
     appraisal_ratio,
     capm_alpha,
     capm_beta,
+    capm_beta_bear,
+    capm_beta_bull,
     capm_cml,
     capm_cml_slope,
     capm_dynamic,
@@ -16,20 +19,24 @@ from pyperfanalytics.capm import (  # noqa: F401
     fama_beta,
     jensen_alpha,
     market_timing,
+    selectivity,
+    sfm_alpha,
+    sfm_beta,
+    sfm_beta_bear,
+    sfm_beta_bull,
     sfm_cml,
     sfm_cml_slope,
+    sfm_dynamic,
     sfm_epsilon,
+    sfm_jensen_alpha,
     sfm_risk_premium,
     sfm_sml_slope,
+    timing_ratio,
 )
 
 # ---------------------------------------------------------------------------
 # Backward-compatibility re-exports from pyperfanalytics.core
 # ---------------------------------------------------------------------------
-# The 16 foundational functions below were extracted to core.py (M4 Phase 1).
-# They are re-imported here so that any existing code using
-#   ``from pyperfanalytics.returns import return_annualized``
-# continues to work without modification.
 from pyperfanalytics.core import (  # noqa: E402 F401
     downside_deviation,
     downside_frequency,
@@ -40,8 +47,10 @@ from pyperfanalytics.core import (  # noqa: E402 F401
     mean_absolute_deviation,
     return_annualized,
     return_calculate,
+    return_clean,
     return_cumulative,
     return_excess,
+    return_geltner,
     sd_annualized,
     sd_multiperiod,
     semi_deviation,
@@ -98,6 +107,7 @@ def sharpe_ratio(
     annualize: bool = False,
     scale: int | None = None,
     geometric: bool = False,
+    weights: np.ndarray | list[float] | pd.Series | None = None,
 ) -> float | pd.Series | pd.DataFrame:
     r"""
     Calculate the Sharpe Ratio.
@@ -125,12 +135,24 @@ def sharpe_ratio(
         If True, annualizes the return and risk inputs. Default is False.
     scale : int, optional
         Number of periods in a year.
+    geometric : bool, optional
+        Use geometric compounding if True. Default is False.
+    weights : array-like, optional
+        Portfolio weights for combining columns of ``R`` before computing the ratio.
 
     Returns
     -------
     float or pd.Series
         The Sharpe Ratio.
     r"""
+    if weights is not None:
+        if not isinstance(R, pd.DataFrame):
+            raise ValueError("R must be a DataFrame when weights are provided.")
+        w_arr = np.asarray(weights, dtype=float).ravel()
+        if len(w_arr) != R.shape[1]:
+            raise ValueError(f"weights must have {R.shape[1]} elements.")
+        R = pd.Series(R.to_numpy(dtype=float) @ w_arr, index=R.index, name="portfolio")
+
     if scale is None and annualize:
         scale = _get_scale(R)
 
@@ -179,6 +201,39 @@ def sharpe_ratio(
         return _safe_ratio(ret, risk * np.sqrt(2))
     else:
         raise NotImplementedError(f"Function {FUN} not yet implemented.")
+
+
+def sharpe_ratio_annualized(
+    R: pd.Series | pd.DataFrame,
+    Rf: float | pd.Series | pd.DataFrame = 0.0,
+    scale: int | None = None,
+    geometric: bool = True,
+    weights: np.ndarray | list[float] | pd.Series | None = None,
+) -> float | pd.Series | pd.DataFrame:
+    r"""
+    Calculate the Annualized Sharpe Ratio (aligned with R's ``SharpeRatio.annualized``).
+    """
+    return sharpe_ratio(R, Rf=Rf, FUN="StdDev", annualize=True, scale=scale, geometric=geometric, weights=weights)
+
+
+def skewness_kurtosis_ratio(R: pd.Series | pd.DataFrame) -> float | pd.Series:
+    r"""
+    Calculate the Skewness-Kurtosis Ratio: ``skewness(R, method="moment") / kurtosis(R, method="moment")``.
+    """
+
+    def _calc(s: pd.Series) -> float:
+        s_clean = s.dropna()
+        if s_clean.empty:
+            return np.nan
+        sk = skewness(s_clean, method="moment")
+        kr = kurtosis(s_clean, method="moment")
+        res = _safe_ratio(sk, kr)
+        assert isinstance(res, float)
+        return res
+
+    if isinstance(R, pd.DataFrame):
+        return R.apply(_calc)
+    return _calc(R)
 
 
 def active_premium(
@@ -1547,18 +1602,22 @@ def adjusted_sharpe_ratio(R: pd.Series | pd.DataFrame, Rf: float = 0.0, scale: i
 
 
 def prob_sharpe_ratio(
-    R: pd.Series | pd.DataFrame,
-    refSR: float | pd.Series | pd.DataFrame,
+    R: pd.Series | pd.DataFrame | None = None,
+    refSR: float | pd.Series | pd.DataFrame = 0.0,
     Rf: float | pd.Series = 0.0,
     ignore_skewness: bool = False,
     ignore_kurtosis: bool = True,
+    weights: np.ndarray | list[float] | pd.Series | None = None,
+    n: int | None = None,
+    sr: float | None = None,
+    sk: float | None = None,
+    kr: float | None = None,
 ) -> float | pd.Series:
     r"""
     Calculate Probabilistic Sharpe Ratio (PSR).
 
-    Probability that the observed Sharpe Ratio is higher than a reference SR,
-    adjusting for the inflation effect of short return histories with non-normal
-    skewness and kurtosis.
+    Supports either a return series/DataFrame ``R`` (optionally combined via
+    ``weights``) or direct summary statistics ``(n, sr, sk, kr)`` when ``R is None``.
 
     Formula:
 
@@ -1568,48 +1627,45 @@ def prob_sharpe_ratio(
             \frac{(\widehat{SR} - SR^*)\sqrt{T-1}}
                  {\sqrt{1 - \widehat{SR}\,\hat\gamma_3 + \frac{\hat\gamma_4-1}{4}\widehat{SR}^2}}
         \right)
-
-    Parameters
-    ----------
-    R : pd.Series or pd.DataFrame
-        Asset returns.
-    refSR : float, pd.Series, or pd.DataFrame
-        Reference Sharpe Ratio to test against. When ``R`` is a DataFrame and
-        ``refSR`` is a sequence, each column is tested against its own reference.
-    Rf : float or pd.Series, optional
-        Risk-free rate (periodic, non-annualized). Default 0.0.
-    ignore_skewness : bool, optional
-        If True, assumes zero skewness. Default False.
-    ignore_kurtosis : bool, optional
-        If True, assumes normal kurtosis (3). Default True.
-
-    Returns
-    -------
-    float or pd.Series
-        PSR value(s) in [0, 1].
-
-    References
-    ----------
-    Marcos Lopez de Prado. *Advances in Financial Machine Learning*, 2018.
-    r"""
+    """
     from scipy.stats import norm
 
-    def _psr_single(s: pd.Series, rsr: float, rf: float | pd.Series) -> float:
-        """Core PSR computation for a single return series."""
-        s = s.dropna()
-        n = len(s)
-        if n <= 2:
+    def _psr_from_stats(n_obs: int, sr_val: float, rsr: float, sk_val: float, kr_val: float) -> float:
+        if n_obs <= 2:
             return np.nan
-        # Align a Series Rf to the (already-clean) index of s
+        numerator = (sr_val - rsr) * np.sqrt(n_obs - 1)
+        denom_sq = max(1e-10, 1.0 - sr_val * sk_val + (sr_val**2) * (kr_val - 1.0) / 4.0)
+        return float(norm.cdf(numerator / np.sqrt(denom_sq)))
+
+    if R is None:
+        if n is None or sr is None:
+            raise ValueError("When R is None, both 'n' and 'sr' must be provided.")
+        if not isinstance(refSR, (int, float, np.floating)):
+            raise ValueError("refSR must be a scalar float when computing PSR from summary statistics.")
+        sk_val = 0.0 if ignore_skewness else (0.0 if sk is None else float(sk))
+        kr_val = 3.0 if ignore_kurtosis else (3.0 if kr is None else float(kr))
+        return _psr_from_stats(int(n), float(sr), float(refSR), sk_val, kr_val)
+
+    if weights is not None:
+        if not isinstance(R, pd.DataFrame):
+            raise ValueError("R must be a DataFrame when weights are provided.")
+        w_arr = np.asarray(weights, dtype=float).ravel()
+        if len(w_arr) != R.shape[1]:
+            raise ValueError(f"weights must have {R.shape[1]} elements.")
+        R = pd.Series(R.to_numpy(dtype=float) @ w_arr, index=R.index, name="portfolio")
+
+    def _psr_single(s: pd.Series, rsr: float, rf: float | pd.Series) -> float:
+        s = s.dropna()
+        n_obs = len(s)
+        if n_obs <= 2:
+            return np.nan
         rf_aligned: float | pd.Series = rf.loc[s.index] if isinstance(rf, pd.Series) else rf
         from typing import cast
-        sr = cast(float, sharpe_ratio(s, Rf=rf_aligned, annualize=False, geometric=False))
-        sk = skewness(s) if not ignore_skewness else 0.0
-        kr = kurtosis(s, method="moment") if not ignore_kurtosis else 3.0
-        numerator = (sr - rsr) * np.sqrt(n - 1)
-        # Guard against negative radicand (pathological data)
-        denom_sq = max(1e-10, 1.0 - sr * sk + (sr**2) * (kr - 1.0) / 4.0)
-        return float(norm.cdf(numerator / np.sqrt(denom_sq)))
+
+        sr_val = cast(float, sharpe_ratio(s, Rf=rf_aligned, annualize=False, geometric=False))
+        sk_val = skewness(s) if not ignore_skewness else 0.0
+        kr_val = kurtosis(s, method="moment") if not ignore_kurtosis else 3.0
+        return _psr_from_stats(n_obs, sr_val, rsr, sk_val, kr_val)
 
     if isinstance(R, pd.DataFrame):
         # Resolve refSR to a per-column mapping
@@ -1734,223 +1790,401 @@ def to_period_contributions(Contributions: pd.Series | pd.DataFrame, period: str
     return res
 
 
-def return_geltner(R: pd.Series | pd.DataFrame) -> pd.Series | pd.DataFrame:
-    r"""
-    Calculate Geltner liquidity-adjusted return series.
-    Geltner.returns = (R(t) - R(t-1) * rho) / (1 - rho)
-    where rho is the first-order autocorrelation of the returns.
-    r"""
+def _portfolio_geometric_kernel(
+    ret_arr: np.ndarray,
+    segments: list[tuple[int, int, np.ndarray]],
+    value: float,
+    cost_arr: np.ndarray,
+    need_contrib: bool,
+    need_verbose: bool,
+) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None, np.ndarray | None, np.ndarray | None, np.ndarray | None]:
+    n_obs, n_cols = ret_arr.shape
+    out_ret = np.zeros(n_obs, dtype=float)
+    bop_val = np.zeros((n_obs, n_cols), dtype=float)
+    eop_val = np.zeros((n_obs, n_cols), dtype=float)
+    contrib = np.zeros((n_obs, n_cols), dtype=float) if (need_contrib or need_verbose) else None
+    bop_w = np.zeros((n_obs, n_cols), dtype=float) if need_verbose else None
+    eop_w = np.zeros((n_obs, n_cols), dtype=float) if need_verbose else None
 
-    def _calc(s: pd.Series) -> pd.Series:
-        s_clean = s.dropna()
-        if len(s_clean) < 2:
-            return s
+    has_cost = bool(np.any(cost_arr != 0.0))
+    end_value = float(value)
+    k = 0
 
-        # compute first order autocorrelation
-        from statsmodels.tsa.stattools import acf
+    for start, end, w_vec in segments:
+        if start >= end:
+            continue
+        for j in range(start, end):
+            prior_end_value = end_value
+            cost_alloc = np.zeros(n_cols, dtype=float)
 
-        rho = acf(s_clean, nlags=1, fft=False)[1]
+            if j == start:
+                if has_cost and k > 0 and end_value != 0.0:
+                    drifted_w = eop_val[k - 1] / end_value
+                    turnover = np.abs(w_vec - drifted_w)
+                    drag = float(np.sum(turnover * cost_arr))
+                    if drag > 0.0:
+                        cost_alloc = end_value * (turnover * cost_arr)
+                    end_value = end_value * (1.0 - drag)
+                bop_val[k] = end_value * w_vec
+            else:
+                bop_val[k] = eop_val[k - 1]
 
-        # calculate geltner series
-        lag_s = s.shift(1)
-        res = (s - lag_s * rho) / (1 - rho)
+            bop_total = float(np.sum(bop_val[k]))
+            eop_val[k] = (1.0 + ret_arr[j]) * bop_val[k]
+            eop_total = float(np.sum(eop_val[k]))
 
-        # Keep original indices/NAs for unshiftable portions
-        return res
+            if contrib is not None:
+                if prior_end_value != 0.0:
+                    contrib[k] = (ret_arr[j] * bop_val[k] - cost_alloc) / prior_end_value
+                if bop_w is not None and eop_w is not None:
+                    bop_w[k] = bop_val[k] / bop_total if bop_total != 0.0 else 0.0
+                    eop_w[k] = eop_val[k] / eop_total if eop_total != 0.0 else 0.0
 
-    if isinstance(R, pd.DataFrame):
-        return R.apply(_calc)
-    else:
-        return _calc(R)
+            out_ret[k] = (eop_total / prior_end_value - 1.0) if prior_end_value != 0.0 else 0.0
+            end_value = eop_total
+            k += 1
+
+    return (
+        out_ret,
+        contrib,
+        bop_w,
+        eop_w,
+        bop_val if need_verbose else None,
+        eop_val if need_verbose else None,
+    )
 
 
-def return_clean(
-    R: pd.Series | pd.DataFrame, method: str = "boudt", alpha: float = 0.01, trim: float = 0.001
-) -> pd.Series | pd.DataFrame:
-    r"""
-    Clean extreme observations in a time series to provide robust risk estimates.
-    Robustly clean a time series to reduce the magnitude of observations that exceed
-    the 1-alpha risk threshold using Minimum Covariance Determinant (MCD).
+def _portfolio_arithmetic_kernel(
+    ret_arr: np.ndarray,
+    segments: list[tuple[int, int, np.ndarray]],
+    need_contrib: bool,
+    need_verbose: bool,
+) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None, np.ndarray | None]:
+    n_obs, n_cols = ret_arr.shape
+    out_ret = np.zeros(n_obs, dtype=float)
+    bop_w = np.zeros((n_obs, n_cols), dtype=float)
+    eop_w = np.zeros((n_obs, n_cols), dtype=float)
+    contrib = np.zeros((n_obs, n_cols), dtype=float)
+    k = 0
 
-    method: "none", "boudt", or "geltner".
-    r"""
-    if method == "none":
-        return R.copy()
-    elif method == "geltner":
-        return return_geltner(R)
-    elif method == "boudt":
-        from scipy.stats import chi2
+    for start, end, w_vec in segments:
+        if start >= end:
+            continue
+        for j in range(start, end):
+            bop_w[k] = w_vec if j == start else eop_w[k - 1]
+            contrib[k] = ret_arr[j] * bop_w[k]
+            denom = float(np.sum(contrib[k] + bop_w[k]))
+            eop_w[k] = (contrib[k] + bop_w[k]) / denom if denom != 0.0 else 0.0
+            out_ret[k] = float(np.sum(contrib[k]))
+            k += 1
 
-        try:
-            from sklearn.covariance import MinCovDet
-        except ImportError as e:
-            raise ImportError(
-                "return_clean(method='boudt') requires scikit-learn. "
-                "Install it with: pip install 'pyperfanalytics[boudt]' or pip install scikit-learn"
-            ) from e
+    return (
+        out_ret,
+        contrib if (need_contrib or need_verbose) else None,
+        bop_w if need_verbose else None,
+        eop_w if need_verbose else None,
+    )
 
-        if isinstance(R, pd.Series):
-            df = R.to_frame()
-            is_series = True
-        else:
-            df = R
-            is_series = False
 
-        df_clean = df.dropna()
-        n_obs, n_vars = df_clean.shape
+@overload
+def return_portfolio(
+    R: pd.Series | pd.DataFrame,
+    weights: pd.Series | pd.DataFrame | list | np.ndarray | None = None,
+    wealth_index: bool = False,
+    contribution: bool = False,
+    geometric: bool = True,
+    rebalance_on: str | None = "none",
+    value: float = 1.0,
+    *,
+    verbose: Literal[True],
+    rebal_cost: float | list[float] | np.ndarray | pd.Series = 0.0,
+    full_investment: bool = False,
+) -> dict[str, pd.Series | pd.DataFrame]: ...
 
-        if n_obs < 2:
-            return R.copy()
 
-        try:
-            mcd = MinCovDet(support_fraction=1 - alpha).fit(df_clean.values)
-            mu = mcd.raw_location_
-            sigma = mcd.raw_covariance_
-            invSigma = np.linalg.inv(sigma)
-        except Exception:
-            warnings.warn("Covariance matrix is singular, returning original data.", stacklevel=2)
-            return R.copy()
+@overload
+def return_portfolio(
+    R: pd.Series | pd.DataFrame,
+    weights: pd.Series | pd.DataFrame | list | np.ndarray | None = None,
+    wealth_index: bool = False,
+    *,
+    contribution: Literal[True],
+    geometric: bool = True,
+    rebalance_on: str | None = "none",
+    value: float = 1.0,
+    verbose: Literal[False] = False,
+    rebal_cost: float | list[float] | np.ndarray | pd.Series = 0.0,
+    full_investment: bool = False,
+) -> pd.DataFrame: ...
 
-        # 1. Sort the data in function of their extremeness (Mahalanobis distance)
-        diff = df_clean.values - mu
-        d2 = np.sum((diff.dot(invSigma)) * diff, axis=1)
 
-        # 2. Outlier detection
-        # empirical 1-alpha quantile
-        sorted_d2 = np.sort(d2)
-        idx = int(np.floor((1 - alpha) * n_obs)) - 1  # 0-based index correction
-        if idx < 0:
-            idx = 0
+@overload
+def return_portfolio(
+    R: pd.Series | pd.DataFrame,
+    weights: pd.Series | pd.DataFrame | list | np.ndarray | None = None,
+    wealth_index: bool = False,
+    contribution: Literal[False] = False,
+    geometric: bool = True,
+    rebalance_on: str | None = "none",
+    value: float = 1.0,
+    verbose: Literal[False] = False,
+    rebal_cost: float | list[float] | np.ndarray | pd.Series = 0.0,
+    full_investment: bool = False,
+) -> pd.Series: ...
 
-        empirical_threshold = sorted_d2[idx]
-        chi2_thresh = chi2.ppf(1 - trim, n_vars)
 
-        # 2.2 Multivariate winsorization
-        res = df.copy()
-        threshold = max(empirical_threshold, chi2_thresh)
-        needs_cleaning = (d2 > empirical_threshold) & (d2 > chi2_thresh)
-
-        scale_factors = np.sqrt(threshold / d2[needs_cleaning])
-
-        clean_values = df_clean.values.copy()
-        clean_values[needs_cleaning, :] = clean_values[needs_cleaning, :] * scale_factors[:, None]
-
-        res.update(pd.DataFrame(clean_values, index=df_clean.index, columns=df_clean.columns))
-
-        if is_series:
-            return res.iloc[:, 0]
-        else:
-            return res
-    else:
-        raise ValueError(f"Unknown method {method}")
+@overload
+def return_portfolio(
+    R: pd.Series | pd.DataFrame,
+    weights: pd.Series | pd.DataFrame | list | np.ndarray | None = None,
+    wealth_index: bool = False,
+    contribution: bool = False,
+    geometric: bool = True,
+    rebalance_on: str | None = "none",
+    value: float = 1.0,
+    verbose: bool = False,
+    rebal_cost: float | list[float] | np.ndarray | pd.Series = 0.0,
+    full_investment: bool = False,
+) -> pd.Series | pd.DataFrame | dict[str, pd.Series | pd.DataFrame]: ...
 
 
 def return_portfolio(
     R: pd.Series | pd.DataFrame,
     weights: pd.Series | pd.DataFrame | list | np.ndarray | None = None,
+    wealth_index: bool = False,
+    contribution: bool = False,
     geometric: bool = True,
-    rebalance_on: str = "none",
-) -> pd.Series:
+    rebalance_on: str | None = "none",
+    value: float = 1.0,
+    verbose: bool = False,
+    rebal_cost: float | list[float] | np.ndarray | pd.Series = 0.0,
+    full_investment: bool = False,
+) -> pd.Series | pd.DataFrame | dict[str, pd.Series | pd.DataFrame]:
     r"""
     Calculate weighted returns for a portfolio of assets.
-    Supports geometric or arithmetic compounding with optional periodic rebalancing.
-    r"""
-    if isinstance(R, pd.Series):
-        r_df = R.to_frame()
-    else:
-        r_df = R.copy()
 
-    if r_df.isna().any().any():
-        warnings.warn("NAs detected: filling NAs with zeros", stacklevel=2)
-        r_df = r_df.fillna(0)
+    Supports static weights with periodic calendar rebalancing (``rebalance_on``)
+    or time-indexed dynamic ``weights`` DataFrames (end-of-period convention: a weight
+    stamped on date ``t`` takes effect for returns strictly after ``t``), optional
+    proportional rebalancing transaction costs (``rebal_cost``), ``full_investment``
+    NA weight renormalization, wealth index, per-asset contributions, and full
+    ``verbose`` attribution outputs.
+    """
+    r_df = R.to_frame() if isinstance(R, pd.Series) else R.copy()
+    is_time_weights = (
+        isinstance(weights, pd.DataFrame)
+        and isinstance(weights.index, pd.DatetimeIndex)
+        and isinstance(r_df.index, pd.DatetimeIndex)
+    )
+
+    if is_time_weights:
+        assert isinstance(weights, pd.DataFrame)
+        if rebalance_on not in (None, "none"):
+            warnings.warn(
+                "rebalance_on is ignored when weights is a time-indexed DataFrame.",
+                UserWarning,
+                stacklevel=2,
+            )
+        if weights.shape[1] > r_df.shape[1]:
+            raise ValueError("number of assets in weights is greater than number of columns in R")
+        common_cols = [c for c in weights.columns if c in r_df.columns]
+        if len(common_cols) == weights.shape[1]:
+            if len(common_cols) < r_df.shape[1]:
+                warnings.warn(
+                    "number of assets in weights is less than columns in R; subsetting R to matching columns.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+            r_df = r_df[common_cols]
+            w_df = weights[common_cols].sort_index().astype(float)
+        elif weights.shape[1] == r_df.shape[1]:
+            w_df = weights.sort_index().astype(float)
+            w_df.columns = r_df.columns
+        else:
+            raise ValueError(f"weights must have {r_df.shape[1]} columns matching R")
+    else:
+        w_df = None
+
+    r_isna = r_df.isna().to_numpy()
+    if r_isna.any():
+        if not full_investment:
+            warnings.warn("NAs detected: filling NAs with zeros", stacklevel=2)
+        r_df = r_df.fillna(0.0)
 
     n_obs, n_cols = r_df.shape
     r_idx = r_df.index
 
-    if weights is None:
-        w_arr = np.ones(n_cols) / n_cols
+    # Validate rebal_cost
+    cost_in = np.asarray(rebal_cost, dtype=float)
+    if cost_in.ndim == 0:
+        cost_arr = np.full(n_cols, float(cost_in), dtype=float)
     else:
-        w_arr = np.array(weights).flatten()
-        if len(w_arr) != n_cols:
-            raise ValueError(f"weights must have {n_cols} elements")
+        cost_arr = cost_in.flatten()
+        if len(cost_arr) != n_cols:
+            raise ValueError("rebal_cost must be a scalar or have length equal to number of assets in R")
 
-    ret_arr = r_df.values
-    out_ret = np.zeros(n_obs)
+    # Build (start_idx, end_idx, weight_vector) segments
+    segments: list[tuple[int, int, np.ndarray]] = []
+    if is_time_weights:
+        assert w_df is not None
+        assert isinstance(r_idx, pd.DatetimeIndex)
+        if r_idx[-1] <= w_df.index[0]:
+            raise ValueError(
+                f"last date in R ({r_idx[-1]}) occurs on or before first weight date ({w_df.index[0]})"
+            )
+        if w_df.index[0] >= r_idx[0]:
+            warnings.warn(
+                "First weights period is on or after the start of R. Setting preceding periods to equal weight.",
+                UserWarning,
+                stacklevel=2,
+            )
+            eq_row = pd.DataFrame(
+                [np.full(n_cols, 1.0 / n_cols)],
+                index=pd.DatetimeIndex([r_idx[0] - pd.Timedelta(days=1)]),
+                columns=w_df.columns,
+            )
+            w_df = pd.concat([eq_row, w_df])
 
-    # Identify rebalance endpoints
-    if rebalance_on == "none":
-        endpoints = [0, n_obs]
+        w_dates = w_df.index
+        assert isinstance(w_dates, pd.DatetimeIndex)
+        w_vals = w_df.to_numpy(dtype=float)
+        r_ns = r_idx.asi8
+        w_ns = w_dates.asi8
+        for i in range(len(w_dates)):
+            start = int(np.searchsorted(r_ns, w_ns[i], side="right"))
+            end = n_obs if i == len(w_dates) - 1 else int(np.searchsorted(r_ns, w_ns[i + 1], side="right"))
+            if start < end:
+                segments.append((start, end, w_vals[i].copy()))
     else:
-        freq_map = {"years": "YE", "quarters": "QE", "months": "ME", "weeks": "W", "days": "D"}
-        resamp_rule = freq_map.get(rebalance_on)
-        if resamp_rule is None:
-            raise ValueError(f"unsupported rebalance_on: {rebalance_on}")
+        if weights is None:
+            w_arr = np.full(n_cols, 1.0 / n_cols, dtype=float)
+        else:
+            if isinstance(weights, pd.Series) and all(c in weights.index for c in r_df.columns):
+                w_arr = weights.loc[r_df.columns].to_numpy(dtype=float)
+            else:
+                w_arr = np.asarray(weights, dtype=float).flatten()
+            if len(w_arr) != n_cols:
+                raise ValueError(f"weights must have {n_cols} elements")
 
-        grp = r_df.groupby(pd.Grouper(freq=resamp_rule))
+        if rebalance_on is None or rebalance_on == "none":
+            endpoints = [0, n_obs]
+        else:
+            freq_map = {"years": "YE", "quarters": "QE", "months": "ME", "weeks": "W", "days": "D"}
+            resamp_rule = freq_map.get(rebalance_on)
+            if resamp_rule is None:
+                raise ValueError(f"unsupported rebalance_on: {rebalance_on}")
 
-        endpoints: list[int] = []
-        for _name, g in grp:
-            if not g.empty:
-                start_loc = r_df.index.get_loc(g.index[0])
-                if isinstance(start_loc, slice):
-                    start_idx = start_loc.start or 0
-                elif isinstance(start_loc, np.ndarray):
-                    start_idx = int(np.flatnonzero(start_loc)[0])
-                else:
-                    start_idx = int(start_loc)
-                endpoints.append(start_idx)
-        endpoints.append(n_obs)
-        if endpoints[0] != 0:
-            endpoints.insert(0, 0)
+            grp = r_df.groupby(pd.Grouper(freq=resamp_rule))
+            endpoints = []
+            for _name, g in grp:
+                if not g.empty:
+                    start_loc = r_df.index.get_loc(g.index[0])
+                    if isinstance(start_loc, slice):
+                        start_idx = start_loc.start or 0
+                    elif isinstance(start_loc, np.ndarray):
+                        start_idx = int(np.flatnonzero(start_loc)[0])
+                    else:
+                        start_idx = int(start_loc)
+                    endpoints.append(start_idx)
+            endpoints.append(n_obs)
+            if endpoints[0] != 0:
+                endpoints.insert(0, 0)
+            endpoints = sorted(set(endpoints))
 
-    endpoints = sorted(set(endpoints))
+        for i in range(len(endpoints) - 1):
+            if endpoints[i] < endpoints[i + 1]:
+                segments.append((endpoints[i], endpoints[i + 1], w_arr.copy()))
+
+    # Handle full_investment NA renormalization across availability state changes
+    if full_investment and r_isna.any():
+        diff_rows = np.any(np.diff(r_isna.astype(int), axis=0) != 0, axis=1)
+        change_points = {int(idx) for idx in np.flatnonzero(diff_rows) + 1}
+        refined: list[tuple[int, int, np.ndarray]] = []
+        for start, end, w_vec in segments:
+            cuts = sorted(p for p in change_points if start < p < end)
+            pts = [start, *cuts, end]
+            for a, b in zip(pts[:-1], pts[1:], strict=True):
+                avail = ~r_isna[a]
+                w_adj = np.where(avail, w_vec, 0.0)
+                s_w = float(np.sum(w_adj))
+                if s_w > 0.0:
+                    w_adj = w_adj / s_w
+                refined.append((a, b, w_adj))
+        segments = refined
+
+    cols = list(r_df.columns)
+    ret_arr = r_df.to_numpy(dtype=float)
+
+    # Align with R Return.portfolio.geometric: add Residual column if weights don't sum to 1
+    if geometric and segments:
+        w_sums = np.array([float(np.sum(w)) for _, _, w in segments])
+        if not np.allclose(w_sums, 1.0, atol=1e-8):
+            warnings.warn(
+                "The weights for one or more periods do not sum up to 1: "
+                "assuming a return of 0 for the residual weights",
+                UserWarning,
+                stacklevel=2,
+            )
+            res_col = "Residual" if "Residual" not in cols else "Residual_1"
+            cols.append(res_col)
+            ret_arr = np.column_stack([ret_arr, np.zeros(n_obs, dtype=float)])
+            cost_arr = np.append(cost_arr, 0.0)
+            segments = [(s, e, np.append(w, 1.0 - float(np.sum(w)))) for s, e, w in segments]
+
+    active_start = segments[0][0] if segments else 0
+    active_len = sum(e - s for s, e, _ in segments)
+    out_idx = r_idx[active_start : active_start + active_len]
 
     if geometric:
-        end_value = 1.0
-        bop_value = np.zeros(n_cols)
-        eop_value = np.zeros(n_cols)
+        out_ret_full, contrib_full, bop_w_full, eop_w_full, bop_v_full, eop_v_full = _portfolio_geometric_kernel(
+            ret_arr, segments, value, cost_arr, contribution, verbose
+        )
+        ret_s = pd.Series(out_ret_full[:active_len], index=out_idx, name="portfolio.returns")
+        result_s = (1.0 + ret_s).cumprod().rename("portfolio.wealthindex") if wealth_index else ret_s
+        if verbose:
+            assert contrib_full is not None and bop_w_full is not None and eop_w_full is not None
+            assert bop_v_full is not None and eop_v_full is not None
+            out: dict[str, pd.Series | pd.DataFrame] = {
+                "returns": ret_s,
+                "contribution": pd.DataFrame(contrib_full[:active_len], index=out_idx, columns=cols),
+                "BOP.Weight": pd.DataFrame(bop_w_full[:active_len], index=out_idx, columns=cols),
+                "EOP.Weight": pd.DataFrame(eop_w_full[:active_len], index=out_idx, columns=cols),
+                "BOP.Value": pd.DataFrame(bop_v_full[:active_len], index=out_idx, columns=cols),
+                "EOP.Value": pd.DataFrame(eop_v_full[:active_len], index=out_idx, columns=cols),
+            }
+            if wealth_index:
+                out["wealthindex"] = result_s
+            return out
+        if contribution:
+            assert contrib_full is not None
+            contrib_df = pd.DataFrame(contrib_full[:active_len], index=out_idx, columns=cols)
+            return pd.concat([result_s.to_frame(), contrib_df], axis=1)
+        return result_s
 
-        for i in range(len(endpoints) - 1):
-            start = endpoints[i]
-            end = endpoints[i + 1]
-            if start == end:
-                continue
+    out_ret_full, contrib_full, bop_w_full, eop_w_full = _portfolio_arithmetic_kernel(
+        ret_arr, segments, contribution, verbose
+    )
+    ret_s = pd.Series(out_ret_full[:active_len], index=out_idx, name="portfolio.returns")
+    result_s = (ret_s.cumsum() + 1.0).rename("portfolio.wealthindex") if wealth_index else ret_s
+    if verbose:
+        assert contrib_full is not None and bop_w_full is not None and eop_w_full is not None
+        out = {
+            "returns": ret_s,
+            "contribution": pd.DataFrame(contrib_full[:active_len], index=out_idx, columns=cols),
+            "BOP.Weight": pd.DataFrame(bop_w_full[:active_len], index=out_idx, columns=cols),
+            "EOP.Weight": pd.DataFrame(eop_w_full[:active_len], index=out_idx, columns=cols),
+        }
+        if wealth_index:
+            out["wealthindex"] = result_s
+        return out
+    if contribution:
+        assert contrib_full is not None
+        contrib_df = pd.DataFrame(contrib_full[:active_len], index=out_idx, columns=cols)
+        return pd.concat([result_s.to_frame(), contrib_df], axis=1)
+    return result_s
 
-            for j in range(start, end):
-                if j == start:
-                    bop_value = end_value * w_arr
-                else:
-                    bop_value = eop_value.copy()
 
-                eop_value = bop_value * (1 + ret_arr[j, :])
-                eop_value_total = np.sum(eop_value)
-
-                out_ret[j] = eop_value_total / end_value - 1
-                end_value = eop_value_total
-
-    else:
-        bop_weights = np.zeros(n_cols)
-        eop_weights = np.zeros(n_cols)
-
-        for i in range(len(endpoints) - 1):
-            start = endpoints[i]
-            end = endpoints[i + 1]
-            if start == end:
-                continue
-
-            for j in range(start, end):
-                if j == start:
-                    bop_weights = w_arr.copy()
-                else:
-                    bop_weights = eop_weights.copy()
-
-                period_contrib = ret_arr[j, :] * bop_weights
-
-                eop_weights = (period_contrib + bop_weights) / np.sum(period_contrib + bop_weights)
-                out_ret[j] = np.sum(period_contrib)
-
-    res = pd.Series(out_ret, index=r_idx, name="portfolio.returns")
-    return res
+return_rebalancing = return_portfolio
 
 
 def return_relative(

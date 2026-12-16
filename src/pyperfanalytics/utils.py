@@ -1,4 +1,5 @@
-from typing import overload
+from collections.abc import Callable
+from typing import Any, overload
 
 import numpy as np
 import pandas as pd
@@ -265,6 +266,22 @@ def co_kurtosis_matrix(R: pd.DataFrame) -> np.ndarray:
     return M4
 
 
+def portm2(w: np.ndarray, M2: np.ndarray) -> float:
+    r"""
+    Calculate the portfolio second central moment (variance) ``w^T * M2 * w``.
+    """
+    w_flat = np.asarray(w, dtype=float).ravel()
+    return float(w_flat.T @ M2 @ w_flat)
+
+
+def derportm2(w: np.ndarray, M2: np.ndarray) -> np.ndarray:
+    r"""
+    Calculate the gradient of the portfolio second central moment ``2 * M2 * w``.
+    """
+    w_flat = np.asarray(w, dtype=float).ravel()
+    return 2.0 * (M2 @ w_flat)
+
+
 def portm3(w: np.ndarray, M3: np.ndarray) -> float:
     r"""
     Calculate the portfolio third central moment w^T * M3 * (w x w).
@@ -295,3 +312,91 @@ def derportm4(w: np.ndarray, M4: np.ndarray) -> np.ndarray:
     """
     w_flat = w.ravel()
     return 4.0 * M4 @ np.kron(w_flat, np.kron(w_flat, w_flat))
+
+
+def _extract_scalar(val: Any) -> float:
+    if isinstance(val, pd.DataFrame):
+        return float(val.iloc[0, 0])
+    if isinstance(val, pd.Series):
+        return float(val.iloc[0])
+    return float(val)
+
+
+@overload
+def apply_rolling(R: pd.Series, width: int, func: Callable[..., Any], **kwargs: Any) -> pd.Series: ...
+
+
+@overload
+def apply_rolling(R: pd.DataFrame, width: int, func: Callable[..., Any], **kwargs: Any) -> pd.DataFrame: ...
+
+
+@overload
+def apply_rolling(
+    R: pd.Series | pd.DataFrame, width: int, func: Callable[..., Any], **kwargs: Any
+) -> pd.Series | pd.DataFrame: ...
+
+
+def apply_rolling(
+    R: pd.Series | pd.DataFrame,
+    width: int,
+    func: Callable[..., Any],
+    **kwargs: Any,
+) -> pd.Series | pd.DataFrame:
+    r"""
+    Apply a callable ``func`` over a fixed-width rolling window (R's ``apply.rolling``).
+    """
+    if width < 1:
+        raise ValueError("width must be >= 1.")
+
+    def _run_series(s: pd.Series) -> pd.Series:
+        n = len(s)
+        vals = np.full(n, np.nan, dtype=float)
+        for i in range(width - 1, n):
+            window = s.iloc[i - width + 1 : i + 1]
+            vals[i] = _extract_scalar(func(window, **kwargs))
+        return pd.Series(vals, index=s.index, name=s.name)
+
+    if isinstance(R, pd.DataFrame):
+        return pd.DataFrame({col: _run_series(R[col]) for col in R.columns}, index=R.index)
+    return _run_series(R)
+
+
+@overload
+def apply_fromstart(R: pd.Series, func: Callable[..., Any], gap: int = 1, **kwargs: Any) -> pd.Series: ...
+
+
+@overload
+def apply_fromstart(R: pd.DataFrame, func: Callable[..., Any], gap: int = 1, **kwargs: Any) -> pd.DataFrame: ...
+
+
+@overload
+def apply_fromstart(
+    R: pd.Series | pd.DataFrame, func: Callable[..., Any], gap: int = 1, **kwargs: Any
+) -> pd.Series | pd.DataFrame: ...
+
+
+def apply_fromstart(
+    R: pd.Series | pd.DataFrame,
+    func: Callable[..., Any],
+    gap: int = 1,
+    **kwargs: Any,
+) -> pd.Series | pd.DataFrame:
+    r"""
+    Apply a callable ``func`` over an expanding window starting from the first
+    observation (R's ``apply.fromstart``).
+    """
+    if gap < 1:
+        raise ValueError("gap must be >= 1.")
+
+    def _run_series(s: pd.Series) -> pd.Series:
+        n = len(s)
+        vals = np.full(n, np.nan, dtype=float)
+        for i in range(gap - 1, n):
+            window = s.iloc[: i + 1]
+            vals[i] = _extract_scalar(func(window, **kwargs))
+        return pd.Series(vals, index=s.index, name=s.name)
+
+    if isinstance(R, pd.DataFrame):
+        return pd.DataFrame({col: _run_series(R[col]) for col in R.columns}, index=R.index)
+    return _run_series(R)
+

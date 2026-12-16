@@ -402,6 +402,18 @@ def sort_drawdowns(runs: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     return {k: v[idx] for k, v in runs.items()}
 
 
+@overload
+def drawdown_peak(R: pd.Series) -> pd.Series: ...
+
+
+@overload
+def drawdown_peak(R: pd.DataFrame) -> pd.DataFrame: ...
+
+
+@overload
+def drawdown_peak(R: pd.Series | pd.DataFrame) -> pd.Series | pd.DataFrame: ...
+
+
 def drawdown_peak(R: pd.Series | pd.DataFrame) -> pd.Series | pd.DataFrame:
     r"""
     Replicate R's DrawdownPeak logic.
@@ -521,3 +533,5 @@ def cdd(
         return R.apply(_calc, prob=p, meth=method)
     else:
         return _calc(R, p, method)
+
+

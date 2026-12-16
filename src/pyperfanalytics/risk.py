@@ -1,15 +1,19 @@
+import warnings
 from typing import Any
 
 import numpy as np
 import pandas as pd
-from scipy.stats import norm
+from scipy.stats import chi2, norm
 
 # Backward-compatibility re-exports from capm and comoments
 from pyperfanalytics.capm import (  # noqa: F401
     capm_beta,
+    capm_beta_bear,
+    capm_beta_bull,
     fama_beta,
     specific_risk,
     systematic_risk,
+    timing_ratio,
     total_risk,
 )
 from pyperfanalytics.comoments import (  # noqa: F401
@@ -34,7 +38,7 @@ from pyperfanalytics.comoments import (  # noqa: F401
     m4_struct,
     solve_qp,
 )
-from pyperfanalytics.core import return_annualized, return_excess
+from pyperfanalytics.core import return_annualized, return_clean, return_excess
 from pyperfanalytics.utils import (
     _get_scale,
     centered_moment,
@@ -1162,6 +1166,242 @@ def min_track_record(
     if len(cols) == 1:
         return res.iloc[:, 0].to_dict()
     return res
+
+
+def _apply_risk_invert(res: Any, invert: bool) -> Any:
+    if not invert:
+        return res
+    if isinstance(res, dict):
+        return {k: (-v if k != "pct_contrib" else v) for k, v in res.items()}
+    return -res
+
+
+def var(
+    R: pd.Series | pd.DataFrame,
+    p: float = 0.95,
+    method: str = "modified",
+    clean: str = "none",
+    portfolio_method: str = "single",
+    weights: np.ndarray | list | pd.Series | None = None,
+    M3: np.ndarray | None = None,
+    M4: np.ndarray | None = None,
+    invert: bool = False,
+) -> Any:
+    r"""
+    Unified Value at Risk (VaR) entrypoint supporting ``"modified"``, ``"gaussian"``,
+    and ``"historical"`` methods, optional ``clean`` preprocessing (``"none"``,
+    ``"boudt"``, ``"geltner"``), portfolio decomposition, and sign convention control.
+
+    Defaults to ``invert=False`` (positive loss, consistent with ``var_historical``,
+    ``var_gaussian``, and ``var_modified``). Pass ``invert=True`` for R-style negative
+    return-quantile convention.
+    """
+    R_in = return_clean(R, method=clean) if clean != "none" else R
+    if method == "modified":
+        res = var_modified(R_in, p=p, weights=weights, portfolio_method=portfolio_method, M3=M3, M4=M4)
+    elif method == "gaussian":
+        res = var_gaussian(R_in, p=p, weights=weights, portfolio_method=portfolio_method)
+    elif method == "historical":
+        res = var_historical(R_in, p=p, weights=weights, portfolio_method=portfolio_method)
+    else:
+        raise ValueError(f"Unknown VaR method: {method!r}. Expected 'modified', 'gaussian', or 'historical'.")
+    return _apply_risk_invert(res, invert)
+
+
+def es(
+    R: pd.Series | pd.DataFrame,
+    p: float = 0.95,
+    method: str = "modified",
+    clean: str = "none",
+    portfolio_method: str = "single",
+    weights: np.ndarray | list | pd.Series | None = None,
+    M3: np.ndarray | None = None,
+    M4: np.ndarray | None = None,
+    invert: bool = False,
+) -> Any:
+    r"""
+    Unified Expected Shortfall (CVaR / ETL) entrypoint supporting ``"modified"``,
+    ``"gaussian"``, and ``"historical"`` methods, optional ``clean`` preprocessing,
+    portfolio decomposition, and sign convention control.
+
+    Defaults to ``invert=False`` (positive loss). Pass ``invert=True`` for R-style
+    negative return-quantile convention.
+    """
+    R_in = return_clean(R, method=clean) if clean != "none" else R
+    if method == "modified":
+        res = es_modified(R_in, p=p, weights=weights, portfolio_method=portfolio_method, M3=M3, M4=M4)
+    elif method == "gaussian":
+        res = es_gaussian(R_in, p=p, weights=weights, portfolio_method=portfolio_method)
+    elif method == "historical":
+        res = es_historical(R_in, p=p, weights=weights, portfolio_method=portfolio_method)
+    else:
+        raise ValueError(f"Unknown ES method: {method!r}. Expected 'modified', 'gaussian', or 'historical'.")
+    return _apply_risk_invert(res, invert)
+
+
+cvar = es
+etl = es
+
+
+def var_backtest(
+    R: pd.Series | pd.DataFrame,
+    VaR: float | pd.Series | np.ndarray,
+    p: float = 0.95,
+    method: str = "kupiec",
+    invert: bool = False,
+) -> dict[str, float | int]:
+    r"""
+    Backtest a Value at Risk (VaR) model for unconditional coverage.
+
+    Parameters
+    ----------
+    R : pd.Series or single-column pd.DataFrame
+        Realized asset returns.
+    VaR : float, pd.Series, or np.ndarray
+        Estimated VaR threshold (scalar or per-period series).
+    p : float, optional
+        Confidence level (e.g. ``0.95`` or ``0.05``). Default is ``0.95``.
+    method : str, optional
+        ``"kupiec"`` (default): exact Kupiec (1995) Proportion of Failures likelihood-ratio
+        test :math:`LR_{\mathrm{POF}} \sim \chi^2_1`.
+        ``"prop_test"``: Yates continuity-corrected proportion chi-square test matching R's
+        ``PerformanceAnalytics::VaR.backtest``.
+    invert : bool, optional
+        If ``False`` (default, matching ``pyperfanalytics`` positive-loss VaR), an
+        exceedance occurs when ``-R > VaR``. If ``True`` (R negative-quantile VaR),
+        an exceedance occurs when ``R < VaR``.
+
+    Returns
+    -------
+    dict
+        Dictionary with ``expected_exceedances``, ``actual_exceedances``,
+        ``statistic``, ``p_value``, and ``n_obs``.
+    """
+    s = R.iloc[:, 0] if isinstance(R, pd.DataFrame) else R
+    alpha = 1.0 - p if p >= 0.5 else p
+
+    if isinstance(VaR, pd.Series):
+        aligned = pd.concat([s, VaR], axis=1).dropna()
+        r_vals = aligned.iloc[:, 0].to_numpy(dtype=float)
+        v_vals = aligned.iloc[:, 1].to_numpy(dtype=float)
+    elif isinstance(VaR, np.ndarray):
+        s_clean = s.dropna()
+        r_vals = s_clean.to_numpy(dtype=float)
+        v_vals = np.asarray(VaR, dtype=float).flatten()
+        if len(v_vals) == 1:
+            v_vals = np.full_like(r_vals, v_vals[0])
+        elif len(v_vals) != len(r_vals):
+            raise ValueError("VaR array length must match R length.")
+    else:
+        r_vals = s.dropna().to_numpy(dtype=float)
+        v_vals = np.full_like(r_vals, float(VaR))
+
+    n = len(r_vals)
+    if n == 0:
+        raise ValueError("No valid observations for VaR backtest.")
+
+    if not invert and np.all(v_vals < 0):
+        warnings.warn(
+            "All VaR values are negative while invert=False (positive-loss mode). "
+            "Pass invert=True if VaR uses negative return-quantile convention.",
+            UserWarning,
+            stacklevel=2,
+        )
+    elif invert and np.all(v_vals > 0):
+        warnings.warn(
+            "All VaR values are positive while invert=True (negative-quantile mode). "
+            "Pass invert=False if VaR uses positive-loss convention.",
+            UserWarning,
+            stacklevel=2,
+        )
+
+    exceedances = int(np.sum(r_vals < v_vals)) if invert else int(np.sum(-r_vals > v_vals))
+    expected = float(n * alpha)
+
+    if method == "kupiec":
+        if exceedances == 0:
+            stat = float(-2.0 * n * np.log(1.0 - alpha))
+        elif exceedances == n:
+            stat = float(-2.0 * n * np.log(alpha))
+        else:
+            phat = exceedances / n
+            stat = float(
+                -2.0
+                * (
+                    (n - exceedances) * np.log((1.0 - alpha) / (1.0 - phat))
+                    + exceedances * np.log(alpha / phat)
+                )
+            )
+        stat = max(0.0, stat)
+        p_val = float(chi2.sf(stat, df=1))
+    elif method == "prop_test":
+        delta = max(0.0, abs(exceedances - expected) - 0.5)
+        stat = float((delta**2) / (n * alpha * (1.0 - alpha)))
+        p_val = float(chi2.sf(stat, df=1))
+    else:
+        raise ValueError(f"Unknown backtest method: {method!r}. Expected 'kupiec' or 'prop_test'.")
+
+    return {
+        "expected_exceedances": expected,
+        "actual_exceedances": exceedances,
+        "n_obs": n,
+        "statistic": stat,
+        "p_value": p_val,
+    }
+
+
+def std_dev(
+    R: pd.Series | pd.DataFrame,
+    weights: np.ndarray | list | pd.Series | None = None,
+    portfolio_method: str = "single",
+    clean: str = "none",
+    sample_method: str = "unbiased",
+) -> Any:
+    r"""
+    Calculate periodic Standard Deviation, with optional portfolio component
+    risk decomposition (aligned with R's ``StdDev``).
+    """
+    if sample_method not in ("unbiased", "ML"):
+        raise ValueError(f"Invalid sample_method '{sample_method}'. Must be 'unbiased' or 'ML'.")
+    ddof = 1 if sample_method == "unbiased" else 0
+    w = _verify_portfolio_args(R, weights, portfolio_method)
+    R_in = return_clean(R, method=clean) if clean != "none" else R
+
+    if weights is None or portfolio_method == "single":
+        if weights is not None and isinstance(R_in, pd.DataFrame):
+            assert w is not None
+            Rp = R_in @ w
+            return float(Rp.dropna().std(ddof=ddof))
+        if isinstance(R_in, pd.DataFrame):
+            return R_in.std(ddof=ddof)
+        return float(R_in.dropna().std(ddof=ddof))
+
+    if not isinstance(R_in, pd.DataFrame):
+        raise ValueError("R must be a DataFrame for portfolio risk decomposition.")
+    assert w is not None
+
+    df_clean = R_in.dropna()
+    sigma = np.cov(df_clean.to_numpy(dtype=float), rowvar=False, ddof=ddof)
+    port_var = float(w.T @ sigma @ w)
+    port_sd = float(np.sqrt(max(0.0, port_var)))
+    if port_sd == 0.0:
+        zeros = pd.Series(np.zeros(len(w)), index=R_in.columns)
+        if portfolio_method == "marginal":
+            return zeros.rename("marginal_StdDev")
+        return {"StdDev": 0.0, "contribution": zeros, "pct_contrib": zeros.copy()}
+
+    marginal = (sigma @ w) / port_sd
+    contrib = w * marginal
+    pct_contrib = contrib / port_sd
+
+    if portfolio_method == "marginal":
+        return pd.Series(marginal, index=R_in.columns, name="marginal_StdDev")
+    return {
+        "StdDev": port_sd,
+        "contribution": pd.Series(contrib, index=R_in.columns),
+        "pct_contrib": pd.Series(pct_contrib, index=R_in.columns),
+    }
+
 
 
 

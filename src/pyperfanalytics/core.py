@@ -20,6 +20,7 @@ semi_variance, gain_deviation, loss_deviation, mean_absolute_deviation,
 upside_potential, upside_risk, downside_frequency, volatility_skewness
 """
 
+import warnings
 from typing import overload
 
 import numpy as np
@@ -736,3 +737,129 @@ def level_calculate(
             accum = clean_R.cumsum()
             diff = accum.sub(accum.iloc[-1], axis=1 if isinstance(accum, pd.DataFrame) else None)
             return seed_value + diff
+
+
+# ---------------------------------------------------------------------------
+# Return cleaning primitives (Geltner unsmoothing & Boudt MCD winsorization)
+# ---------------------------------------------------------------------------
+
+
+@overload
+def return_geltner(R: pd.Series) -> pd.Series: ...
+
+
+@overload
+def return_geltner(R: pd.DataFrame) -> pd.DataFrame: ...
+
+
+@overload
+def return_geltner(R: pd.Series | pd.DataFrame) -> pd.Series | pd.DataFrame: ...
+
+
+def return_geltner(R: pd.Series | pd.DataFrame) -> pd.Series | pd.DataFrame:
+    r"""
+    Calculate Geltner liquidity-adjusted return series.
+
+    Formula: ``Geltner.returns = (R(t) - R(t-1) * rho) / (1 - rho)``,
+    where ``rho`` is the first-order autocorrelation of the returns.
+    """
+
+    def _calc(s: pd.Series) -> pd.Series:
+        s_clean = s.dropna()
+        if len(s_clean) < 2:
+            return s
+
+        from statsmodels.tsa.stattools import acf
+
+        rho = acf(s_clean, nlags=1, fft=False)[1]
+        lag_s = s.shift(1)
+        return (s - lag_s * rho) / (1 - rho)
+
+    if isinstance(R, pd.DataFrame):
+        return R.apply(_calc)
+    return _calc(R)
+
+
+@overload
+def return_clean(R: pd.Series, method: str = "boudt", alpha: float = 0.01, trim: float = 0.001) -> pd.Series: ...
+
+
+@overload
+def return_clean(
+    R: pd.DataFrame, method: str = "boudt", alpha: float = 0.01, trim: float = 0.001
+) -> pd.DataFrame: ...
+
+
+@overload
+def return_clean(
+    R: pd.Series | pd.DataFrame, method: str = "boudt", alpha: float = 0.01, trim: float = 0.001
+) -> pd.Series | pd.DataFrame: ...
+
+
+def return_clean(
+    R: pd.Series | pd.DataFrame, method: str = "boudt", alpha: float = 0.01, trim: float = 0.001
+) -> pd.Series | pd.DataFrame:
+    r"""
+    Clean extreme observations in a time series to provide robust risk estimates.
+
+    Supports ``"none"``, ``"boudt"`` (Minimum Covariance Determinant winsorization),
+    and ``"geltner"`` (first-order autocorrelation unsmoothing).
+    """
+    if method == "none":
+        return R.copy()
+    if method == "geltner":
+        return return_geltner(R)
+    if method == "boudt":
+        from scipy.stats import chi2
+
+        try:
+            from sklearn.covariance import MinCovDet
+        except ImportError as e:
+            raise ImportError(
+                "return_clean(method='boudt') requires scikit-learn. "
+                "Install it with: pip install 'pyperfanalytics[boudt]' or pip install scikit-learn"
+            ) from e
+
+        if isinstance(R, pd.Series):
+            df = R.to_frame()
+            is_series = True
+        else:
+            df = R
+            is_series = False
+
+        df_clean = df.dropna()
+        n_obs, n_vars = df_clean.shape
+
+        if n_obs < 2:
+            return R.copy()
+
+        try:
+            mcd = MinCovDet(support_fraction=1 - alpha).fit(df_clean.values)
+            mu = mcd.raw_location_
+            sigma = mcd.raw_covariance_
+            invSigma = np.linalg.inv(sigma)
+        except Exception:
+            warnings.warn("Covariance matrix is singular, returning original data.", stacklevel=2)
+            return R.copy()
+
+        diff = df_clean.values - mu
+        d2 = np.sum((diff.dot(invSigma)) * diff, axis=1)
+
+        sorted_d2 = np.sort(d2)
+        idx = max(0, int(np.floor((1 - alpha) * n_obs)) - 1)
+        empirical_threshold = sorted_d2[idx]
+        chi2_thresh = chi2.ppf(1 - trim, n_vars)
+
+        res = df.copy()
+        threshold = max(empirical_threshold, chi2_thresh)
+        needs_cleaning = (d2 > empirical_threshold) & (d2 > chi2_thresh)
+
+        scale_factors = np.sqrt(threshold / d2[needs_cleaning])
+        clean_values = df_clean.values.copy()
+        clean_values[needs_cleaning, :] = clean_values[needs_cleaning, :] * scale_factors[:, None]
+
+        res.update(pd.DataFrame(clean_values, index=df_clean.index, columns=df_clean.columns))
+        return res.iloc[:, 0] if is_series else res
+
+    raise ValueError(f"Unknown method {method}")
+
