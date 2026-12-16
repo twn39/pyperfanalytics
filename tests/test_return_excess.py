@@ -9,7 +9,6 @@ These tests cover the fix for Bug 4 identified in the 2026-04-28 audit:
 
 import numpy as np
 import pandas as pd
-import pytest
 
 import pyperfanalytics as pa
 

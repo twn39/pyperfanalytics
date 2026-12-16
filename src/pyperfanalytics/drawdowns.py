@@ -4,6 +4,18 @@ import numpy as np
 import pandas as pd
 
 
+@overload
+def drawdowns(R: pd.Series, geometric: bool = True) -> pd.Series: ...
+
+
+@overload
+def drawdowns(R: pd.DataFrame, geometric: bool = True) -> pd.DataFrame: ...
+
+
+@overload
+def drawdowns(R: pd.Series | pd.DataFrame, geometric: bool = True) -> pd.Series | pd.DataFrame: ...
+
+
 def drawdowns(R: pd.Series | pd.DataFrame, geometric: bool = True) -> pd.Series | pd.DataFrame:
     r"""
     Calculate the drawdown levels in a timeseries.

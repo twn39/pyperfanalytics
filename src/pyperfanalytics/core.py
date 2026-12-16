@@ -32,6 +32,18 @@ from pyperfanalytics.utils import _get_scale
 # ---------------------------------------------------------------------------
 
 
+@overload
+def return_calculate(prices: pd.Series, method: str = "discrete") -> pd.Series: ...
+
+
+@overload
+def return_calculate(prices: pd.DataFrame, method: str = "discrete") -> pd.DataFrame: ...
+
+
+@overload
+def return_calculate(prices: pd.Series | pd.DataFrame, method: str = "discrete") -> pd.Series | pd.DataFrame: ...
+
+
 def return_calculate(prices: pd.Series | pd.DataFrame, method: str = "discrete") -> pd.Series | pd.DataFrame:
     r"""
     Calculate returns from a price stream.
@@ -71,6 +83,27 @@ def return_calculate(prices: pd.Series | pd.DataFrame, method: str = "discrete")
 # ---------------------------------------------------------------------------
 # Excess returns (Rf subtraction)
 # ---------------------------------------------------------------------------
+
+
+@overload
+def return_excess(
+    R: pd.Series,
+    Rf: float | pd.Series | pd.DataFrame = 0.0,
+) -> pd.Series: ...
+
+
+@overload
+def return_excess(
+    R: pd.DataFrame,
+    Rf: float | pd.Series | pd.DataFrame = 0.0,
+) -> pd.DataFrame: ...
+
+
+@overload
+def return_excess(
+    R: pd.Series | pd.DataFrame,
+    Rf: float | pd.Series | pd.DataFrame = 0.0,
+) -> pd.Series | pd.DataFrame: ...
 
 
 def return_excess(
@@ -604,6 +637,33 @@ def upside_frequency(
         return R.apply(_calc, mar=MAR)
     else:
         return _calc(R, MAR)
+
+
+@overload
+def level_calculate(
+    R: pd.Series,
+    seed_value: float | None = None,
+    initial: bool = True,
+    method: str = "discrete",
+) -> pd.Series: ...
+
+
+@overload
+def level_calculate(
+    R: pd.DataFrame,
+    seed_value: float | None = None,
+    initial: bool = True,
+    method: str = "discrete",
+) -> pd.DataFrame: ...
+
+
+@overload
+def level_calculate(
+    R: pd.Series | pd.DataFrame,
+    seed_value: float | None = None,
+    initial: bool = True,
+    method: str = "discrete",
+) -> pd.Series | pd.DataFrame: ...
 
 
 def level_calculate(

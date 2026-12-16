@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+
 import pyperfanalytics as pa
 
 
@@ -43,7 +44,7 @@ def test_level_calculate_positive_and_reverse():
     res_discrete = pa.level_calculate(ret, seed_value=100.0, initial=True, method="discrete")
     assert res_discrete.index[0] == pd.Timestamp("2025-12-31")
     assert res_discrete.iloc[0] == pytest.approx(100.0)
-    
+
     expected_lvl = 100.0 * (1.0 + 0.01)
     assert res_discrete.loc["2026-01-31"] == pytest.approx(expected_lvl)
 
@@ -101,7 +102,7 @@ def test_return_relative():
     # 1. Series + Series (Fast Path)
     res = pa.return_relative(ra, rb)
     assert isinstance(res, pd.Series)
-    
+
     cum_a = (1.0 + ra).cumprod()
     cum_b = (1.0 + rb).cumprod()
     expected = cum_a / cum_b
@@ -150,7 +151,7 @@ def test_real_data_cross_verification():
     bacon_path = "data/portfolio_bacon.csv"
     bacon_df = pd.read_csv(bacon_path, index_col=0)
     bacon_df.index = pd.to_datetime(bacon_df.index)
-    
+
     res_bacon = pa.upside_frequency(bacon_df.iloc[:, 0], MAR=0.005)
     assert res_bacon == pytest.approx(13 / 24)
     assert round(res_bacon, 3) == 0.542
@@ -175,3 +176,46 @@ def test_real_data_cross_verification():
     mgr_freq = pa.frequency(mgr_df)
     assert isinstance(mgr_freq, pd.Series)
     assert (mgr_freq == 12).all()
+
+
+def test_volatility_skewness_and_return_calculate_log():
+    idx = pd.date_range("2025-01-31", periods=6, freq="ME")
+    s = pd.Series([0.02, -0.01, 0.03, -0.02, 0.04, -0.005], index=idx, name="A")
+    df = pd.DataFrame({"A": s, "B": s * 0.5})
+
+    vol_ratio = pa.volatility_skewness(s, MAR=0.0, stat="volatility")
+    var_ratio = pa.volatility_skewness(s, MAR=0.0, stat="variance")
+    pot_ratio = pa.volatility_skewness(s, MAR=0.0, stat="potential")
+    assert var_ratio == pytest.approx(vol_ratio**2)
+    assert pot_ratio > 0
+
+    df_ratio = pa.volatility_skewness(df, MAR=0.0, stat="volatility")
+    assert isinstance(df_ratio, pd.Series)
+    assert df_ratio["A"] == pytest.approx(vol_ratio)
+
+    with pytest.raises(ValueError, match="Unknown stat"):
+        pa.volatility_skewness(s, stat="invalid")
+
+    prices = pd.Series([100.0, 105.0, 102.0, 110.0], index=idx[:4])
+    log_ret = pa.return_calculate(prices, method="log")
+    expected_log = np.log(prices).diff()
+    pd.testing.assert_series_equal(log_ret, expected_log)
+
+    with pytest.raises(ValueError, match="Unknown method"):
+        pa.return_calculate(prices, method="invalid")
+
+
+def test_level_calculate_without_freq_month_end_and_irregular():
+    # Month-end index without .freq attribute (e.g., from CSV)
+    me_idx = pd.DatetimeIndex(["2026-01-31", "2026-02-28", "2026-03-31"])
+    assert me_idx.freq is None
+    ret_me = pd.Series([0.01, 0.02, -0.01], index=me_idx)
+    lvl_me = pa.level_calculate(ret_me, seed_value=100.0, initial=True)
+    assert lvl_me.index[0] == pd.Timestamp("2025-12-31")
+
+    # Irregular dates fallback
+    irr_idx = pd.DatetimeIndex(["2026-01-05", "2026-01-12", "2026-01-20"])
+    ret_irr = pd.Series([0.01, 0.02, 0.01], index=irr_idx)
+    lvl_irr = pa.level_calculate(ret_irr, seed_value=100.0, initial=True)
+    assert lvl_irr.index[0] == pd.Timestamp("2025-12-29")
+

@@ -1,6 +1,27 @@
+import warnings
+
 import numpy as np
 import pandas as pd
-import statsmodels.api as sm
+
+from pyperfanalytics.capm import (  # noqa: F401
+    appraisal_ratio,
+    capm_alpha,
+    capm_beta,
+    capm_cml,
+    capm_cml_slope,
+    capm_dynamic,
+    capm_epsilon,
+    capm_risk_premium,
+    capm_sml_slope,
+    fama_beta,
+    jensen_alpha,
+    market_timing,
+    sfm_cml,
+    sfm_cml_slope,
+    sfm_epsilon,
+    sfm_risk_premium,
+    sfm_sml_slope,
+)
 
 # ---------------------------------------------------------------------------
 # Backward-compatibility re-exports from pyperfanalytics.core
@@ -31,7 +52,30 @@ from pyperfanalytics.core import (  # noqa: E402 F401
     upside_risk,
     volatility_skewness,
 )
-from pyperfanalytics.utils import _get_scale
+from pyperfanalytics.drawdowns import max_drawdown
+from pyperfanalytics.risk import (
+    es_modified,
+    pain_index,
+    tracking_error,
+    ulcer_index,
+    var_modified,
+)
+from pyperfanalytics.utils import _get_scale, kurtosis, skewness
+
+
+def _safe_ratio(
+    num: float | pd.Series | pd.DataFrame,
+    den: float | pd.Series | pd.DataFrame,
+) -> float | pd.Series | pd.DataFrame:
+    if isinstance(num, (pd.Series, pd.DataFrame)) or isinstance(den, (pd.Series, pd.DataFrame)):
+        return num / den
+    if den == 0:
+        if num > 0:
+            return float("inf")
+        if num < 0:
+            return float("-inf")
+        return float("nan")
+    return float(num / den)
 
 
 def sortino_ratio(R: pd.Series | pd.DataFrame, MAR: float = 0.0) -> float | pd.Series:
@@ -41,15 +85,9 @@ def sortino_ratio(R: pd.Series | pd.DataFrame, MAR: float = 0.0) -> float | pd.S
     # R code: mean(Return.excess(R, MAR), na.rm=TRUE)/DownsideDeviation(R, MAR)
     excess_return = (R - MAR).mean()
     downside_risk = downside_deviation(R, MAR=MAR, method="full")
-    if isinstance(excess_return, pd.Series) or isinstance(downside_risk, pd.Series):
-        return excess_return / downside_risk
-    if downside_risk == 0:
-        if excess_return > 0:
-            return float("inf")
-        if excess_return < 0:
-            return float("-inf")
-        return float("nan")
-    return float(excess_return / downside_risk)
+    res = _safe_ratio(excess_return, downside_risk)
+    assert not isinstance(res, pd.DataFrame)
+    return res
 
 
 def sharpe_ratio(
@@ -93,8 +131,6 @@ def sharpe_ratio(
     float or pd.Series
         The Sharpe Ratio.
     r"""
-    from pyperfanalytics.risk import es_modified, var_modified
-
     if scale is None and annualize:
         scale = _get_scale(R)
 
@@ -120,16 +156,16 @@ def sharpe_ratio(
         if annualize:
             # Both return and risk are computed on xR (excess returns)
             ann_risk = std_dev_annualized(xR, scale=scale)
-            return ret / ann_risk
+            return _safe_ratio(ret, ann_risk)
         else:
-            return ret / xR.std()
+            return _safe_ratio(ret, xR.std())
     elif FUN == "VaR":
         # Default VaR in PA's SharpeRatio is 'modified'
         risk = var_modified(xR, p=p)
-        return ret / risk
+        return _safe_ratio(ret, risk)
     elif FUN == "ES":
         risk = es_modified(xR, p=p)
-        return ret / risk
+        return _safe_ratio(ret, risk)
     elif FUN == "SemiSD":
         # R's SharpeRatio(FUN="SemiSD") calls DownsideSharpeRatio.
         # DSR uses SemiDeviation (MAR=mean(R), method="full") as the risk measure.
@@ -140,7 +176,7 @@ def sharpe_ratio(
         else:
             risk = downside_deviation(R, MAR=R.mean(), method="full")
 
-        return ret / (risk * np.sqrt(2))
+        return _safe_ratio(ret, risk * np.sqrt(2))
     else:
         raise NotImplementedError(f"Function {FUN} not yet implemented.")
 
@@ -227,8 +263,6 @@ def information_ratio(
     float, pd.Series, or pd.DataFrame
         Information Ratio.
     r"""
-    from pyperfanalytics.risk import tracking_error
-
     ap = active_premium(R, Rb, scale=scale, geometric=geometric)
     te = tracking_error(R, Rb, scale=scale)
 
@@ -242,92 +276,6 @@ def information_ratio(
         return ap / te if te != 0 else np.nan
 
 
-def capm_alpha(
-    Ra: pd.Series | pd.DataFrame, Rb: pd.Series | pd.DataFrame, Rf: float | pd.Series | pd.DataFrame = 0
-) -> float | pd.Series | pd.DataFrame:
-    r"""
-    Calculate CAPM alpha of returns against a benchmark.
-
-    Alpha represents the excess return of an investment relative to the return of
-    a benchmark index, adjusted for the systemic risk (beta) of the investment.
-
-    Formula:
-
-    .. math::
-
-        \alpha = \\overline{R_a - R_f} - \beta \\cdot \\overline{R_b - R_f}
-
-    Parameters
-    ----------
-    Ra : pd.Series or pd.DataFrame
-        Asset returns.
-    Rb : pd.Series or pd.DataFrame
-        Benchmark returns.
-    Rf : float, pd.Series, or pd.DataFrame, optional
-        Risk-free rate. Default is 0.
-
-    Returns
-    -------
-    float, pd.Series, or pd.DataFrame
-        CAPM Alpha value(s).
-    r"""
-    from pyperfanalytics.risk import capm_beta
-
-    # Standardize inputs
-    if isinstance(Ra, pd.Series):
-        ra_df = Ra.to_frame()
-    else:
-        ra_df = Ra
-
-    xRa = return_excess(ra_df, Rf)
-    # capm_beta expects Ra, Rb, Rf
-    beta = capm_beta(Ra, Rb, Rf)
-
-    # xRa is a DataFrame. xRb handled by capm_beta grid-style
-    # R's CAPM.alpha: xRa = Return.excess(Ra, Rf) and then alpha = mean(xRa) - beta * mean(xRb)
-    # Our capm_beta returns a float, Series, or DataFrame
-
-    if isinstance(Rb, pd.Series):
-        rb_df = Rb.to_frame()
-    else:
-        rb_df = Rb
-
-    xRb = return_excess(rb_df, Rf)
-
-    # Alignment and calculation (matching capm_beta logic for pairs)
-    ra_cols = xRa.columns
-    rb_cols = xRb.columns
-
-    results = []
-    for rb_col in rb_cols:
-        col_results = []
-        for ra_col in ra_cols:
-            merged = pd.concat([xRa[ra_col], xRb[rb_col]], axis=1).dropna()
-            if merged.empty:
-                col_results.append(np.nan)
-                continue
-
-            # alpha = mean(xRa) - beta * mean(xRb)
-            # Fetch beta for this specific pair
-            if isinstance(beta, pd.DataFrame):
-                b = beta.loc[rb_col, ra_col]
-            elif isinstance(beta, pd.Series):
-                b = beta[ra_col]
-            else:
-                b = beta
-
-            alpha = merged.iloc[:, 0].mean() - b * merged.iloc[:, 1].mean()
-            col_results.append(alpha)
-        results.append(col_results)
-
-    res_df = pd.DataFrame(results, index=rb_cols, columns=ra_cols)
-
-    if len(ra_cols) == 1 and len(rb_cols) == 1:
-        return res_df.iloc[0, 0]
-    elif len(rb_cols) == 1:
-        return res_df.iloc[0]
-    else:
-        return res_df
 
 
 def treynor_ratio(
@@ -364,8 +312,6 @@ def treynor_ratio(
     float, pd.Series, or pd.DataFrame
         Treynor Ratio.
     r"""
-    from pyperfanalytics.risk import capm_beta
-
     if scale is None:
         scale = _get_scale(Ra)
 
@@ -373,8 +319,8 @@ def treynor_ratio(
     ann_return = return_annualized(xRa, scale=scale, geometric=True)
     beta = capm_beta(Ra, Rb, Rf)
 
-    # Division will handle Series/DataFrame alignment
-    return ann_return / beta
+    # Division handles Series/DataFrame alignment and guards scalar zero beta
+    return _safe_ratio(ann_return, beta)
 
 
 def calmar_ratio(R: pd.Series | pd.DataFrame, scale: int | None = None, geometric: bool = True) -> float | pd.Series:
@@ -405,8 +351,6 @@ def calmar_ratio(R: pd.Series | pd.DataFrame, scale: int | None = None, geometri
     float or pd.Series
         Calmar Ratio.
     r"""
-    from pyperfanalytics.drawdowns import max_drawdown
-
     if scale is None:
         scale = _get_scale(R)
 
@@ -552,13 +496,14 @@ def kelly_ratio(
         return kr
 
     if isinstance(R, pd.DataFrame):
-        # We need to apply per column
+        assert isinstance(xR, pd.DataFrame)
         results = []
         for col in R.columns:
             results.append(_calc(xR[col], R[col], method))
         return pd.Series(results, index=R.columns)
     else:
-        return _calc(xR, R, method) # type: ignore
+        assert isinstance(xR, pd.Series)
+        return _calc(xR, R, method)
 
 
 def upside_potential_ratio(R: pd.Series | pd.DataFrame, MAR: float = 0, method: str = "subset") -> float | pd.Series:
@@ -663,8 +608,6 @@ def martin_ratio(
     float or pd.Series
         Martin ratio.
     r"""
-    from pyperfanalytics.risk import ulcer_index
-
     if scale is None:
         scale = _get_scale(R)
 
@@ -728,8 +671,6 @@ def pain_ratio(
     float or pd.Series
         Pain ratio.
     r"""
-    from pyperfanalytics.risk import pain_index
-
     if scale is None:
         scale = _get_scale(R)
 
@@ -1187,12 +1128,11 @@ def m_squared_excess(
             rbp_val = float(rbp.iloc[0])
             if method == "geometric":
                 return (1 + m2) / (1 + rbp_val) - 1
-            else:
-                return m2 - rbp_val
-        else:
-            # m2 is series where index is assets, but rb had multiple? Wait, if len(ra)=1, index is rb.
-            raise NotImplementedError("Complex alignments for M2 Excess not fully supported yet.")
-        return float(np.nan) # Added to fix type checking return
+            return m2 - rbp_val
+        rbp_aligned = rbp.reindex(m2.index)
+        if method == "geometric":
+            return (1 + m2) / (1 + rbp_aligned) - 1
+        return m2 - rbp_aligned
 
     if isinstance(m2, pd.DataFrame):
         res = m2.copy()
@@ -1243,8 +1183,6 @@ def net_selectivity(
     rb_cols = rb_df.columns
 
     results = []
-
-    from pyperfanalytics.risk import capm_beta, fama_beta
 
     for rb_col in rb_cols:
         col_results = []
@@ -1580,8 +1518,6 @@ def adjusted_sharpe_ratio(R: pd.Series | pd.DataFrame, Rf: float = 0.0, scale: i
     Calculate Adjusted Sharpe Ratio.
     Incorporates skewness and kurtosis penalty.
     r"""
-    from pyperfanalytics.utils import kurtosis, skewness
-
     if scale is None:
         scale = _get_scale(R)
 
@@ -1604,171 +1540,10 @@ def adjusted_sharpe_ratio(R: pd.Series | pd.DataFrame, Rf: float = 0.0, scale: i
         return _calc(R, Rf, scale)
 
 
-def jensen_alpha(
-    Ra: pd.Series | pd.DataFrame,
-    Rb: pd.Series | pd.DataFrame,
-    Rf: float | pd.Series | pd.DataFrame = 0,
-    scale: int | None = None,
-) -> float | pd.Series | pd.DataFrame:
-    r"""
-    Calculate Jensen's Alpha.
-
-    Alpha = Rp - Rf - Beta * (Rpb - Rf)
-    where Rp and Rpb are annualized returns.
-    r"""
-    from pyperfanalytics.risk import capm_beta
-
-    if scale is None:
-        scale = _get_scale(Ra)
-
-    # Standardize inputs
-    if isinstance(Ra, pd.Series):
-        ra_df = Ra.to_frame()
-    else:
-        ra_df = Ra
-
-    if isinstance(Rb, pd.Series):
-        rb_df = Rb.to_frame()
-    else:
-        rb_df = Rb
-
-    ra_cols = ra_df.columns
-    rb_cols = rb_df.columns
-
-    results = []
-    for rb_col in rb_cols:
-        col_results = []
-        for ra_col in ra_cols:
-            a = ra_df[ra_col]
-            b = rb_df[rb_col]
-
-            # Match R's strict NA handling
-            if a.isna().any() or b.isna().any():
-                col_results.append(np.nan)
-                continue
-
-            # Align
-            merged = pd.concat([a, b], axis=1).dropna()
-            if merged.empty:
-                col_results.append(np.nan)
-                continue
-
-            a = merged.iloc[:, 0]
-            b = merged.iloc[:, 1]
-
-            # Annualized geometric returns
-            rp = (1 + a).prod() ** (scale / len(a)) - 1
-            rpb = (1 + b).prod() ** (scale / len(b)) - 1
-
-            beta = capm_beta(a, b, Rf=Rf)
-
-            # R's CAPM.jensenAlpha formula (since v2.1.0): result = Rp - Rf - beta * (Rpb - Rf)
-            # where Rp, Rpb, and Rf are ALL correctly annualized.
-            if isinstance(Rf, (pd.Series, pd.DataFrame)):
-                rf_s = Rf.loc[a.index].dropna()
-                if len(rf_s) > 0:
-                    rf_val = float((1 + rf_s).prod() ** (scale / len(rf_s)) - 1)
-                else:
-                    rf_val = 0.0
-            else:
-                rf_val = (1 + float(Rf)) ** scale - 1
-
-            j_alpha = rp - rf_val - beta * (rpb - rf_val)
-            col_results.append(j_alpha)
-        results.append(col_results)
-
-    res_df = pd.DataFrame(results, index=rb_cols, columns=ra_cols)
-
-    if len(ra_cols) == 1 and len(rb_cols) == 1:
-        return res_df.iloc[0, 0]
-    elif len(rb_cols) == 1:
-        return res_df.iloc[0]
-    else:
-        return res_df
 
 
-def appraisal_ratio(
-    Ra: pd.Series | pd.DataFrame,
-    Rb: pd.Series | pd.DataFrame,
-    Rf: float | pd.Series | pd.DataFrame = 0,
-    scale: int | None = None,
-) -> float | pd.Series | pd.DataFrame:
-    r"""
-    Calculate Appraisal Ratio.
-
-    Appraisal ratio = Jensen's Alpha / Specific Risk
-    r"""
-    from pyperfanalytics.risk import specific_risk
-
-    j_alpha = jensen_alpha(Ra, Rb, Rf=Rf, scale=scale)
-    spec_risk = specific_risk(Ra, Rb, Rf=Rf, scale=scale)
-
-    return j_alpha / spec_risk
 
 
-def market_timing(
-    Ra: pd.Series | pd.DataFrame,
-    Rb: pd.Series | pd.DataFrame,
-    Rf: float | pd.Series | pd.DataFrame = 0,
-    method: str = "TM",
-) -> pd.DataFrame:
-    r"""
-    Estimate Market Timing models (Treynor-Mazuy or Henriksson-Merton).
-
-    Method:
-        "TM" - Treynor-Mazuy model
-        "HM" - Henriksson-Merton model
-    r"""
-    import statsmodels.api as sm
-
-    # Standardize inputs
-    if isinstance(Ra, pd.Series):
-        ra_df = Ra.to_frame()
-    else:
-        ra_df = Ra
-
-    if isinstance(Rb, pd.Series):
-        rb_df = Rb.to_frame()
-    else:
-        rb_df = Rb
-
-    xRa = return_excess(ra_df, Rf)
-    xRb = return_excess(rb_df, Rf)
-
-    ra_cols = xRa.columns
-    rb_cols = xRb.columns
-
-    results = []
-    index_names = []
-
-    for rb_col in rb_cols:
-        for ra_col in ra_cols:
-            # Align
-            merged = pd.concat([xRa[ra_col], xRb[rb_col]], axis=1).dropna()
-            if merged.empty:
-                results.append([np.nan, np.nan, np.nan])
-            else:
-                y = merged.iloc[:, 0]
-                x1 = merged.iloc[:, 1]
-
-                if method == "TM":
-                    # TM: Rp-Rf = alpha + beta(Rb-Rf) + gamma(Rb-Rf)^2
-                    x2 = x1**2
-                elif method == "HM":
-                    # HM: Rp-Rf = alpha + beta(Rb-Rf) + gamma * max(0, Rf-Rb)
-                    # R implementation uses xRb * (-xRb > 0), i.e., min(0, xRb)
-                    x2 = x1.clip(upper=0)
-                else:
-                    raise ValueError("Method must be 'TM' or 'HM'")
-
-                X = sm.add_constant(np.column_stack([x1, x2]))
-                model = sm.OLS(y, X).fit()
-                results.append(model.params.values)
-
-            index_names.append(f"{ra_col} to {rb_col}")
-
-    res_df = pd.DataFrame(results, index=index_names, columns=["Alpha", "Beta", "Gamma"])
-    return res_df
 
 
 def prob_sharpe_ratio(
@@ -1819,8 +1594,6 @@ def prob_sharpe_ratio(
     r"""
     from scipy.stats import norm
 
-    from pyperfanalytics.utils import kurtosis, skewness
-
     def _psr_single(s: pd.Series, rsr: float, rf: float | pd.Series) -> float:
         """Core PSR computation for a single return series."""
         s = s.dropna()
@@ -1866,8 +1639,6 @@ def sterling_ratio(R: pd.Series | pd.DataFrame, scale: int | None = None, excess
         scale = _get_scale(R)
 
     def _calc(s: pd.Series, sc: int, ex: float) -> float:
-        from pyperfanalytics.drawdowns import max_drawdown
-
         s_clean = s.dropna()
         if s_clean.empty:
             return np.nan
@@ -2037,8 +1808,6 @@ def return_clean(
             sigma = mcd.raw_covariance_
             invSigma = np.linalg.inv(sigma)
         except Exception:
-            import warnings
-
             warnings.warn("Covariance matrix is singular, returning original data.", stacklevel=2)
             return R.copy()
 
@@ -2092,8 +1861,6 @@ def return_portfolio(
         r_df = R.copy()
 
     if r_df.isna().any().any():
-        import warnings
-
         warnings.warn("NAs detected: filling NAs with zeros", stacklevel=2)
         r_df = r_df.fillna(0)
 
@@ -2237,283 +2004,14 @@ def return_relative(
     return res_df
 
 
-# ---------------------------------------------------------------------------
-# Dynamic CAPM and State Space Kalman Filter Models
-# ---------------------------------------------------------------------------
 
 
-class TVPCAPM(sm.tsa.statespace.MLEModel):
-    r"""
-    Time-Varying Parameter CAPM State-Space Model.
-
-    Observation Equation:
-        y_t = alpha_t + beta_t * x_t + e_t,  e_t ~ N(0, sigma_obs^2)
-
-    State Equations:
-        alpha_t = alpha_{t-1} + n_{alpha, t},  n_t ~ N(0, sigma_alpha^2)
-        beta_t = beta_{t-1} + n_{beta, t},      n_t ~ N(0, sigma_beta^2)
-    """
-    def __init__(self, endog, exog):
-        # exog column 0 is constant 1.0 (for alpha), column 1 is market excess return (for beta)
-        super().__init__(endog, k_states=2, initialization='diffuse')
-        self.exog = exog
-        self.ssm['design'] = exog.values.T[np.newaxis, :, :]
-        self.ssm['transition'] = np.eye(2)
-        self.ssm['selection'] = np.eye(2)
-
-    @property
-    def param_names(self):
-        return ['var.obs', 'var.alpha', 'var.beta']
-
-    @property
-    def start_params(self):
-        var_y = np.nanvar(self.endog)
-        var_y = max(var_y, 1e-6)
-        return np.array([var_y * 0.5, var_y * 0.01, var_y * 0.01])
-
-    def transform_params(self, unconstrained):
-        return np.exp(unconstrained) + 1e-10
-
-    def untransform_params(self, constrained):
-        return np.log(constrained - 1e-10)
-
-    def update(self, params, transformed=True, includes_fixed=False, complex_step=False):
-        params = super().update(
-            params, transformed=transformed, includes_fixed=includes_fixed, complex_step=complex_step
-        )
-        self.ssm['obs_cov', 0, 0] = params[0]
-        self.ssm['state_cov', 0, 0] = params[1]
-        self.ssm['state_cov', 1, 1] = params[2]
 
 
-def _fit_single_asset_kalman(col_a, col_b, y, x, kalman_method, **kwargs):
-    """Worker function to fit a single asset-benchmark pair via Kalman Filter."""
-    import statsmodels.api as sm
-    aligned = pd.concat([y, x], axis=1).dropna()
-    if len(aligned) < 3:
-        idx = aligned.index
-        return col_a, col_b, pd.DataFrame(
-            {"alpha": np.nan, "beta": np.nan, "alpha_se": np.nan, "beta_se": np.nan},
-            index=idx
-        )
-
-    exog = pd.DataFrame({"const": 1.0, "market": aligned.iloc[:, 1]})
-    model = TVPCAPM(aligned.iloc[:, 0].values, exog)
-    try:
-        results = model.fit(disp=False, method='lbfgs', maxiter=200)
-        if kalman_method == "smooth":
-            states = results.smoothed_state
-            states_cov = results.smoothed_state_cov
-        else:
-            states = results.filtered_state
-            states_cov = results.filtered_state_cov
-
-        alpha = states[0, :]
-        beta = states[1, :]
-        alpha_se = np.sqrt(states_cov[0, 0, :])
-        beta_se = np.sqrt(states_cov[1, 1, :])
-    except Exception:
-        x_ols = sm.add_constant(aligned.iloc[:, 1])
-        ols_res = sm.OLS(aligned.iloc[:, 0], x_ols).fit()
-        alpha = np.full(len(aligned), ols_res.params.iloc[0])
-        beta = np.full(len(aligned), ols_res.params.iloc[1])
-        alpha_se = np.full(len(aligned), ols_res.bse.iloc[0])
-        beta_se = np.full(len(aligned), ols_res.bse.iloc[1])
-
-    df_res = pd.DataFrame(
-        {"alpha": alpha, "beta": beta, "alpha_se": alpha_se, "beta_se": beta_se},
-        index=aligned.index
-    )
-    return col_a, col_b, df_res
 
 
-def capm_dynamic(
-    Ra: pd.Series | pd.DataFrame,
-    Rb: pd.Series | pd.DataFrame,
-    Rf: float | pd.Series | pd.DataFrame = 0.0,
-    Z: pd.Series | pd.DataFrame | None = None,
-    lags: int = 1,
-    method: str = "kalman",
-    kalman_method: str = "smooth",
-    demean: str = "column",
-    align: str = "strict",
-    n_jobs: int = -1,
-    **kwargs
-) -> pd.DataFrame | dict:
-    r"""
-    Calculate time-varying dynamic CAPM alpha and beta coefficients.
 
-    Supports state-space Kalman Filter model (TVP-CAPM) and OLS conditional Ferson-Schadt CAPM.
 
-    Parameters
-    ----------
-    Ra : pd.Series or pd.DataFrame
-        Asset returns.
-    Rb : pd.Series or pd.DataFrame
-        Benchmark returns.
-    Rf : float, pd.Series or pd.DataFrame, optional
-        Risk-free rate. Default is 0.0.
-    Z : pd.Series or pd.DataFrame, optional
-        Macro/information variables for OLS conditioning. Required when method="ols".
-    lags : int, optional
-        Number of lags for Z. Default is 1.
-    method : str, optional
-        Estimation method: 'kalman' (State space TVP model) or 'ols' (Ferson-Schadt conditional CAPM).
-    kalman_method : str, optional
-        Kalman extraction method: 'smooth' (Smoothed states) or 'filter' (Filtered states).
-    demean : str, optional
-        De-meaning method for Z: 'column' (correct column-wise) or 'global' (R-aligned).
-    align : str, optional
-        Alignment method for OLS: 'strict' (correct lag timestamps) or 'position' (R-aligned).
-    n_jobs : int, optional
-        Number of parallel CPU processes for multi-asset Kalman fitting. Default is -1.
-    """
-    import statsmodels.api as sm
-
-    if method not in ["kalman", "ols"]:
-        raise ValueError("method must be 'kalman' or 'ols'")
-
-    is_ra_series = isinstance(Ra, pd.Series)
-    is_rb_series = isinstance(Rb, pd.Series)
-
-    Ra_df = Ra.to_frame() if is_ra_series else Ra
-    Rb_df = Rb.to_frame() if is_rb_series else Rb
-
-    # Calculate excess returns
-    if isinstance(Rf, (pd.Series, pd.DataFrame)):
-        xRa_raw = Ra_df.sub(Rf, axis=0)
-        xRb_raw = Rb_df.sub(Rf, axis=0)
-    else:
-        xRa_raw = Ra_df - Rf
-        xRb_raw = Rb_df - Rf
-
-    if method == "ols":
-        if Z is None:
-            raise ValueError("Z must be provided when method='ols'")
-
-        Z_df = Z.to_frame() if isinstance(Z, pd.Series) else Z
-        Z_clean = Z_df.dropna()
-
-        if demean == "global":
-            global_mean = Z_clean.values.mean()
-            z_demean = Z_clean - global_mean
-        else:
-            z_demean = Z_clean - Z_clean.mean(axis=0)
-
-        # Create shifted (lagged) inform matrix
-        lagged_cols = []
-        col_names = []
-        for lag in range(1, lags + 1):
-            for col in z_demean.columns:
-                lagged_cols.append(z_demean[col].shift(lag))
-                col_names.append(f"{col} alpha at t - {lag}")
-
-        inform = pd.concat(lagged_cols, axis=1)
-        inform.columns = col_names
-
-        results = []
-        row_names = []
-
-        alpha_names = col_names
-        beta_names = [name.replace("alpha", "beta") for name in alpha_names]
-        header = ["Average alpha"] + alpha_names + ["Average beta"] + beta_names
-
-        for col_b in Rb_df.columns:
-            for col_a in Ra_df.columns:
-                row_names.append(f"{col_a} to {col_b}")
-
-                # Slicing & Aligning
-                if align == "position":
-                    z_matrix = inform.iloc[lags:]
-                    n_rows = len(z_matrix)
-
-                    xRa_cut = xRa_raw[col_a].iloc[:-1]
-                    xRb_cut = xRb_raw[col_b].iloc[:-1]
-
-                    y_vec = xRa_cut.iloc[:n_rows].values.ravel()
-                    xRb_vec = xRb_cut.iloc[:n_rows].values
-
-                    part1 = z_matrix.values
-                    part2 = xRb_vec.reshape(-1, 1)
-                    part3 = part1 * part2
-
-                    X = np.hstack([part1, part2, part3])
-                    X_reg = sm.add_constant(X)
-                else:
-                    aligned_data = pd.concat([xRa_raw[col_a], xRb_raw[col_b], inform], axis=1).dropna()
-                    if aligned_data.empty:
-                        results.append(np.full(len(header), np.nan))
-                        continue
-
-                    y_vec = aligned_data.iloc[:, 0].values
-                    xRb_vec = aligned_data.iloc[:, 1].values.reshape(-1, 1)
-                    part1 = aligned_data.iloc[:, 2:].values
-                    part3 = part1 * xRb_vec
-
-                    X = np.hstack([part1, xRb_vec, part3])
-                    X_reg = sm.add_constant(X)
-
-                model = sm.OLS(y_vec, X_reg, missing='drop')
-                res = model.fit()
-                results.append(res.params)
-
-        res_df = pd.DataFrame(results, index=row_names, columns=header)
-        return res_df
-
-    else:  # method == "kalman"
-        import concurrent.futures
-
-        tasks = []
-        for col_b in Rb_df.columns:
-            for col_a in Ra_df.columns:
-                tasks.append((col_a, col_b, xRa_raw[col_a], xRb_raw[col_b]))
-
-        results_map = {}
-
-        if len(tasks) > 1 and n_jobs != 1:
-            workers = None if n_jobs == -1 else n_jobs
-            import os
-            orig_omp = os.environ.get("OMP_NUM_THREADS")
-            orig_mkl = os.environ.get("MKL_NUM_THREADS")
-            os.environ["OMP_NUM_THREADS"] = "1"
-            os.environ["MKL_NUM_THREADS"] = "1"
-            try:
-                with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as executor:
-                    futures = [
-                        executor.submit(
-                            _fit_single_asset_kalman,
-                            col_a, col_b, y, x, kalman_method, **kwargs
-                        )
-                        for col_a, col_b, y, x in tasks
-                    ]
-                    for fut in concurrent.futures.as_completed(futures):
-                        col_a, col_b, df_res = fut.result()
-                        if col_b not in results_map:
-                            results_map[col_b] = {}
-                        results_map[col_b][col_a] = df_res
-            finally:
-                if orig_omp is not None:
-                    os.environ["OMP_NUM_THREADS"] = orig_omp
-                else:
-                    os.environ.pop("OMP_NUM_THREADS", None)
-                if orig_mkl is not None:
-                    os.environ["MKL_NUM_THREADS"] = orig_mkl
-                else:
-                    os.environ.pop("MKL_NUM_THREADS", None)
-        else:
-            for col_a, col_b, y, x in tasks:
-                _, _, df_res = _fit_single_asset_kalman(col_a, col_b, y, x, kalman_method, **kwargs)
-                if col_b not in results_map:
-                    results_map[col_b] = {}
-                results_map[col_b][col_a] = df_res
-
-        if is_ra_series and is_rb_series:
-            return results_map[Rb_df.columns[0]][Ra_df.columns[0]]
-
-        if is_rb_series:
-            return results_map[Rb_df.columns[0]]
-
-        return results_map
 
 
 # ---------------------------------------------------------------------------
@@ -2521,209 +2019,24 @@ def capm_dynamic(
 # ---------------------------------------------------------------------------
 
 
-def capm_cml_slope(
-    Rb: pd.Series | pd.DataFrame, Rf: float | pd.Series | pd.DataFrame = 0.0
-) -> float | pd.Series | pd.DataFrame:
-    r"""
-    Calculate the slope of the Capital Market Line (CML).
-    The slope of the CML is the Sharpe Ratio of the benchmark portfolio.
-    """
-    return sharpe_ratio(Rb, Rf=Rf, FUN="StdDev")
 
 
-sfm_cml_slope = capm_cml_slope
 
 
-def capm_cml(
-    Ra: pd.Series | pd.DataFrame,
-    Rb: pd.Series | pd.DataFrame,
-    Rf: float | pd.Series | pd.DataFrame = 0.0,
-) -> float | pd.Series | pd.DataFrame:
-    r"""
-    Calculate Capital Market Line (CML) expected return.
-
-    Formula:
-    CML_a = Rf + CML_Slope * std_dev(Ra)
-    """
-    # Fetch periodic Sharpe Ratio slope of Rb
-    slope = capm_cml_slope(Rb, Rf=Rf)
-
-    # Standardize Rf to its periodic mean
-    if isinstance(Rf, (pd.Series, pd.DataFrame)):
-        rf_mean = Rf.mean()
-    else:
-        rf_mean = Rf
-
-    # Standardize inputs
-    if isinstance(Ra, pd.Series):
-        ra_df = Ra.to_frame()
-    else:
-        ra_df = Ra
-
-    if isinstance(Rb, pd.Series):
-        rb_df = Rb.to_frame()
-    else:
-        rb_df = Rb
-
-    ra_cols = ra_df.columns
-    rb_cols = rb_df.columns
-
-    results = []
-    for rb_col in rb_cols:
-        col_results = []
-        for ra_col in ra_cols:
-            # Align Ra and Rb
-            merged = pd.concat([ra_df[ra_col], rb_df[rb_col]], axis=1).dropna()
-            if merged.empty:
-                col_results.append(np.nan)
-                continue
-
-            a_std = merged.iloc[:, 0].std(ddof=1)
-
-            # Retrieve slope for this specific Rb column
-            if isinstance(slope, pd.DataFrame):
-                sl = slope.loc[rb_col, ra_col] if ra_col in slope.columns else slope.iloc[0, 0]
-            elif isinstance(slope, pd.Series):
-                sl = slope[rb_col] if rb_col in slope.index else slope.iloc[0]
-            else:
-                sl = slope
-
-            # Retain periodic terms consistently
-            # CML = mean(Rf) + CML_Slope * std_dev(Ra)
-            cml_val = rf_mean + sl * a_std
-            col_results.append(cml_val)
-        results.append(col_results)
-
-    res_df = pd.DataFrame(results, index=rb_cols, columns=ra_cols)
-
-    if len(ra_cols) == 1 and len(rb_cols) == 1:
-        return res_df.iloc[0, 0]
-    elif len(rb_cols) == 1:
-        return res_df.iloc[0]
-    else:
-        return res_df
 
 
-sfm_cml = capm_cml
 
 
-def capm_risk_premium(
-    Ra: pd.Series | pd.DataFrame, Rf: float | pd.Series | pd.DataFrame = 0.0
-) -> float | pd.Series:
-    r"""
-    Calculate the Risk Premium of an asset (mean excess return).
-    """
-    xRa = return_excess(Ra, Rf)
-    if isinstance(xRa, pd.DataFrame):
-        return xRa.mean()
-    else:
-        return xRa.mean()
 
 
-sfm_risk_premium = capm_risk_premium
 
 
-def capm_sml_slope(
-    Rb: pd.Series | pd.DataFrame, Rf: float | pd.Series | pd.DataFrame = 0.0
-) -> float | pd.Series:
-    r"""
-    Calculate the slope of the Security Market Line (SML).
-    """
-    rp = capm_risk_premium(Rb, Rf)
-    return 1.0 / rp
 
 
-sfm_sml_slope = capm_sml_slope
 
 
-def capm_epsilon(
-    Ra: pd.Series | pd.DataFrame,
-    Rb: pd.Series | pd.DataFrame,
-    Rf: float | pd.Series | pd.DataFrame = 0.0,
-    scale: int | None = None,
-) -> float | pd.Series | pd.DataFrame:
-    r"""
-    Calculate consistent annualized Regression Epsilon.
-
-    Formula:
-    epsilon = Rp_ann - ( Rf_ann + alpha_ann + beta * (Rpb_ann - Rf_ann) )
-    """
-    from pyperfanalytics.risk import capm_beta
-
-    if scale is None:
-        scale = _get_scale(Ra)
-
-    # Standardize inputs
-    if isinstance(Ra, pd.Series):
-        ra_df = Ra.to_frame()
-    else:
-        ra_df = Ra
-
-    if isinstance(Rb, pd.Series):
-        rb_df = Rb.to_frame()
-    else:
-        rb_df = Rb
-
-    ra_cols = ra_df.columns
-    rb_cols = rb_df.columns
-
-    results = []
-    for rb_col in rb_cols:
-        col_results = []
-        for ra_col in ra_cols:
-            a = ra_df[ra_col]
-            b = rb_df[rb_col]
-
-            # Match R's strict NA handling
-            if a.isna().any() or b.isna().any():
-                col_results.append(np.nan)
-                continue
-
-            # Align
-            merged = pd.concat([a, b], axis=1).dropna()
-            if merged.empty:
-                col_results.append(np.nan)
-                continue
-
-            a = merged.iloc[:, 0]
-            b = merged.iloc[:, 1]
-
-            # Annualized returns
-            rp = (1 + a).prod() ** (scale / len(a)) - 1
-            rpb = (1 + b).prod() ** (scale / len(b)) - 1
-
-            # Alpha and Beta (periodic)
-            beta = capm_beta(a, b, Rf=Rf)
-            alpha_periodic = capm_alpha(a, b, Rf=Rf)
-
-            # Annualize Rf and alpha
-            if isinstance(Rf, (pd.Series, pd.DataFrame)):
-                rf_s = Rf.loc[a.index].dropna()
-                if len(rf_s) > 0:
-                    rf_val_periodic = rf_s.mean()
-                else:
-                    rf_val_periodic = 0.0
-            else:
-                rf_val_periodic = float(Rf)
-
-            rf_ann = (1 + rf_val_periodic) ** scale - 1
-            alpha_ann = (1 + alpha_periodic) ** scale - 1
-
-            epsilon = rp - (rf_ann + alpha_ann + beta * (rpb - rf_ann))
-            col_results.append(epsilon)
-        results.append(col_results)
-
-    res_df = pd.DataFrame(results, index=rb_cols, columns=ra_cols)
-
-    if len(ra_cols) == 1 and len(rb_cols) == 1:
-        return res_df.iloc[0, 0]
-    elif len(rb_cols) == 1:
-        return res_df.iloc[0]
-    else:
-        return res_df
 
 
-sfm_epsilon = capm_epsilon
 
 
 # ---------------------------------------------------------------------------

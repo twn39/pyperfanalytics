@@ -62,15 +62,15 @@ def test_sharpe_ratio_semisd(edhec_data):
 )
 def test_sharpe_ratio_managers_scenarios(managers_data, scenario, rf_val, annualize, expected):
     R = managers_data[["HAM1", "HAM2", "HAM3", "HAM4", "HAM5", "HAM6"]]
-    
-    # In older R versions, geometric=False was actually the default for non-annualized (SR1/SR2), 
+
+    # In older R versions, geometric=False was actually the default for non-annualized (SR1/SR2),
     # but annualize=True (SR4) used a slightly different path.
     # To match historical benchmarks perfectly here:
     if annualize:
         py_results = sharpe_ratio(R, Rf=rf_val, annualize=annualize, geometric=True)
     else:
         py_results = sharpe_ratio(R, Rf=rf_val, annualize=annualize, geometric=False)
-        
+
     for asset, r_val in expected.items():
         assert py_results[asset] == pytest.approx(r_val, abs=1e-6)
 

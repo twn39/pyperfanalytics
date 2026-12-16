@@ -38,7 +38,7 @@ def test_all_nan_series():
     # Simple returns
     assert np.isnan(pa.return_annualized(s_nan))
     assert np.isnan(pa.return_cumulative(s_nan))
-    
+
     # Risk
     assert np.isnan(pa.std_dev_annualized(s_nan))
     assert np.isnan(pa.max_drawdown(s_nan))
@@ -54,19 +54,19 @@ def test_all_nan_series():
 def test_insufficient_data():
     """Test functions that require a minimum number of observations."""
     idx = pd.date_range("2020-01-01", periods=3, freq="ME")
-    
+
     # Needs at least 4 for kurtosis
     s = pd.Series([0.01, 0.02, 0.03], index=idx)
     assert np.isnan(pa.utils.kurtosis(s))
-    
+
     # Regression needs at least 2 overlapping points. We'll give it 1.
     s1 = pd.Series([0.01, np.nan, np.nan], index=idx)
     s2 = pd.Series([0.02, 0.03, 0.04], index=idx)
-    
+
     import warnings
-    with warnings.catch_warnings(record=True) as w:
+    with warnings.catch_warnings(record=True):
         warnings.simplefilter("always")
-        
+
         beta = pa.capm_beta(s1, s2)
         assert np.isnan(beta)
 

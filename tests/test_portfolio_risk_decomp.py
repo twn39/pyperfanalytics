@@ -1,20 +1,22 @@
-import pytest
 import numpy as np
 import pandas as pd
+import pytest
+
 from pyperfanalytics import (
-    co_skewness_matrix,
     co_kurtosis_matrix,
-    portm3,
+    co_skewness_matrix,
     derportm3,
-    portm4,
     derportm4,
-    var_historical,
-    var_gaussian,
-    var_modified,
-    es_historical,
     es_gaussian,
+    es_historical,
     es_modified,
+    portm3,
+    portm4,
+    var_gaussian,
+    var_historical,
+    var_modified,
 )
+
 
 @pytest.fixture
 def sample_portfolio_data():
@@ -77,10 +79,10 @@ def test_euler_allocation(sample_portfolio_data):
         ("es_modified", es_modified, "MES"),
     ]
 
-    for name, func, key in estimators:
+    for _name, func, key in estimators:
         # Run component decomposition
         res = func(df, p=0.95, weights=w, portfolio_method="component")
-        
+
         assert isinstance(res, dict)
         assert key in res
         assert "contribution" in res
@@ -100,7 +102,7 @@ def test_euler_allocation(sample_portfolio_data):
         # 3. Check compatibility with marginal return
         marginal = func(df, p=0.95, weights=w, portfolio_method="marginal")
         assert isinstance(marginal, pd.Series)
-        
+
         # contribution = weights * marginal
         np.testing.assert_allclose(contrib, w * marginal, atol=1e-12)
 

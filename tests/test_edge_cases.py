@@ -554,3 +554,29 @@ class TestHighVolatility:
         assert pa.active_premium(self.R, self.Rb, scale=12) == pytest.approx(
             edge_benchmarks["high_vol"]["ActivePremium"], abs=TOL
         )
+
+
+def test_m_squared_excess_multiple_benchmarks():
+    idx = pd.date_range("2020-01-31", periods=12, freq="ME")
+    ra = pd.Series([0.02, -0.01, 0.03, 0.01, -0.02, 0.025, 0.015, -0.005, 0.02, 0.01, -0.01, 0.03], index=idx, name="A")
+    rb = pd.DataFrame(
+        {
+            "B1": [0.01, -0.005, 0.02, 0.005, -0.01, 0.015, 0.01, -0.002, 0.012, 0.008, -0.004, 0.02],
+            "B2": [0.015, -0.01, 0.01, 0.01, -0.015, 0.02, 0.005, 0.001, 0.01, 0.005, -0.008, 0.015],
+        },
+        index=idx,
+    )
+    res_geom = pa.m_squared_excess(ra, rb, scale=12, method="geometric")
+    assert isinstance(res_geom, pd.Series)
+    assert list(res_geom.index) == ["B1", "B2"]
+    assert res_geom["B1"] == pytest.approx(pa.m_squared_excess(ra, rb["B1"], scale=12, method="geometric"))
+    assert res_geom["B2"] == pytest.approx(pa.m_squared_excess(ra, rb["B2"], scale=12, method="geometric"))
+
+
+def test_zero_denominator_ratios_no_warning():
+    idx = pd.date_range("2020-01-31", periods=6, freq="ME")
+    const_pos = pd.Series([0.01] * 6, index=idx)
+    bench = pd.Series([0.01, -0.01, 0.02, -0.02, 0.015, -0.015], index=idx)
+    assert pa.sharpe_ratio(const_pos, Rf=0.0, annualize=False) == float("inf")
+    assert pa.treynor_ratio(const_pos, bench, Rf=0.0, scale=12) == float("inf")
+

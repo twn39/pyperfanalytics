@@ -1,8 +1,6 @@
 import numpy as np
 import pandas as pd
 from scipy.stats import pearsonr, t
-from statsmodels.stats.diagnostic import acorr_ljungbox
-from statsmodels.tsa.stattools import acf
 
 from pyperfanalytics.drawdowns import (
     drawdowns,
@@ -943,6 +941,9 @@ def table_autocorrelation(R: pd.Series | pd.DataFrame, digits: int = 4, max_lag:
     Table for calculating the first six (default) autocorrelation coefficients and significance.
     Produces data table of autocorrelation coefficients rho and corresponding Q(max_lag)-statistic.
     r"""
+    from statsmodels.stats.diagnostic import acorr_ljungbox
+    from statsmodels.tsa.stattools import acf
+
     if isinstance(R, pd.Series):
         r_df = R.to_frame()
     else:
@@ -1421,9 +1422,11 @@ def table_rolling_periods(
     for i, func_str in enumerate(funcs):
         curr_f_name = funcs_names[i] if i < len(funcs_names) else func_str
         f = func_map.get(func_str)
+        if f is None and not callable(getattr(pd.Series, func_str, None)):
+            raise ValueError(f"Unknown function {func_str!r} in table_rolling_periods.")
 
         for p in periods:
-            row_results = []
+            row_results: list[float] = []
             row_names.append(f"Last {p} {scale_str} {curr_f_name}")
             for col in columns:
                 # PerformanceAnalytics: last(column.data, period)
@@ -1433,18 +1436,15 @@ def table_rolling_periods(
                     row_results.append(np.nan)
                 else:
                     s = s_full.tail(p)
-                    if f:
-                        try:
-                            val = f(s)
-                            row_results.append(val)
-                        except Exception:
-                            row_results.append(np.nan)
-                    else:
-                        try:
-                            val = getattr(s, func_str)()
-                            row_results.append(val)
-                        except Exception:
-                            row_results.append(np.nan)
+                    try:
+                        val = f(s) if f is not None else getattr(s, func_str)()
+                        if isinstance(val, pd.DataFrame):
+                            val = val.iloc[0, 0]
+                        elif isinstance(val, pd.Series):
+                            val = val.iloc[0]
+                        row_results.append(float(val))
+                    except (ValueError, ZeroDivisionError, FloatingPointError):
+                        row_results.append(np.nan)
             results.append(row_results)
 
     res_df = pd.DataFrame(results, index=row_names, columns=columns)

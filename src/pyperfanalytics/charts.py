@@ -1,4 +1,5 @@
-from collections.abc import Callable
+import inspect
+from collections.abc import Callable, Sequence
 
 import numpy as np
 import pandas as pd
@@ -550,6 +551,7 @@ def chart_rolling_performance(
         func = FUN
         fun_label = getattr(FUN, "__name__", str(FUN))
     else:
+        import pyperfanalytics.capm as capm_mod
         import pyperfanalytics.core as core_mod
         import pyperfanalytics.drawdowns as dd_mod
         import pyperfanalytics.returns as returns_mod
@@ -557,7 +559,7 @@ def chart_rolling_performance(
         import pyperfanalytics.utils as utils_mod
 
         func = None
-        for mod in (core_mod, returns_mod, risk_mod, dd_mod, utils_mod):
+        for mod in (core_mod, capm_mod, returns_mod, risk_mod, dd_mod, utils_mod):
             candidate = getattr(mod, FUN, None)
             if callable(candidate):
                 func = candidate
@@ -565,6 +567,17 @@ def chart_rolling_performance(
         if func is None:
             raise ValueError(f"Function {FUN} not found in pyperfanalytics.")
         fun_label = FUN
+
+    # Pre-resolve scale once outside the rolling loop when func accepts it
+    call_kwargs = dict(kwargs)
+    if "scale" not in call_kwargs and isinstance(R.index, pd.DatetimeIndex):
+        try:
+            if "scale" in inspect.signature(func).parameters:
+                from pyperfanalytics.utils import _get_scale
+
+                call_kwargs["scale"] = _get_scale(R)
+        except (TypeError, ValueError):
+            pass
 
     results = pd.DataFrame(index=R.index)
 
@@ -578,7 +591,7 @@ def chart_rolling_performance(
             else:
                 window = series.iloc[i - width + 1 : i + 1]
                 # Pass kwargs (like scale, geometric, etc.)
-                val = func(window, **kwargs)
+                val = func(window, **call_kwargs)
                 if isinstance(val, (pd.Series, pd.DataFrame)):
                     val = val.iloc[0]
                 rolling_vals.append(val)
@@ -1857,7 +1870,7 @@ def chart_acf_plus(
 
 def chart_events(
     R: pd.Series | pd.DataFrame,
-    dates: list[str | pd.Timestamp],
+    dates: Sequence[str | pd.Timestamp],
     prior: int = 12,
     post: int = 12,
     main: str | None = None,

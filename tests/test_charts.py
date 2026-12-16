@@ -24,7 +24,9 @@ def sample_data():
 
 @pytest.mark.parametrize("geometric, wealth_index", [(True, False), (False, True), (False, False)])
 def test_chart_cum_returns(sample_data, geometric, wealth_index):
-    fig = pa_charts.chart_cum_returns(sample_data[["Asset_A", "Asset_B"]], geometric=geometric, wealth_index=wealth_index)
+    fig = pa_charts.chart_cum_returns(
+        sample_data[["Asset_A", "Asset_B"]], geometric=geometric, wealth_index=wealth_index
+    )
     assert isinstance(fig, go.Figure)
     assert len(fig.data) == 2
     assert len(fig.data[0].x) == 100
@@ -57,7 +59,7 @@ def test_charts_performance_summary(sample_data):
 
 
 @pytest.mark.parametrize("methods", [
-    "HistoricalVaR", 
+    "HistoricalVaR",
     ["ModifiedVaR", "GaussianES"]
 ])
 def test_chart_bar_var(sample_data, methods):

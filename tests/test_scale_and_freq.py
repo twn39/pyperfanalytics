@@ -1,7 +1,6 @@
 import numpy as np
 import pandas as pd
 import pytest
-from scipy.stats import norm
 
 import pyperfanalytics as pa
 from pyperfanalytics.utils import _get_scale

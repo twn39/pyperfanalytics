@@ -1,6 +1,7 @@
 import pandas as pd
 import pytest
 
+import pyperfanalytics as pa
 from pyperfanalytics.tables import table_drawdowns
 
 
@@ -21,3 +22,23 @@ def test_table_drawdowns_ham1(managers_data):
         assert str(pd.to_datetime(py_row["To"]).date()) == r_row["To"]
         assert py_row["Depth"] == pytest.approx(r_row["Depth"], abs=1e-4)
         assert py_row["Length"] == r_row["Length"]
+
+
+def test_cdd_methods(managers_data):
+    ham1 = managers_data["HAM1"]
+    c_disc = pa.cdd(ham1, p=0.95, method="discrete")
+    c_quant = pa.cdd(ham1, p=0.95, method="quantile")
+    c_avg = pa.cdd(ham1, p=0.95, method="average")
+    assert c_disc > 0
+    assert c_quant > 0
+    assert c_avg > 0
+    assert c_disc >= c_quant - 1e-12
+    assert pa.cdd(ham1, p=0.95, method="average", invert=False) == pytest.approx(-c_avg)
+
+    df_res = pa.cdd(managers_data[["HAM1", "HAM2"]], p=0.95, method="average")
+    assert isinstance(df_res, pd.Series)
+    assert df_res["HAM1"] == pytest.approx(c_avg)
+
+    with pytest.raises(ValueError, match="Unknown CDD method"):
+        pa.cdd(ham1, method="invalid")
+

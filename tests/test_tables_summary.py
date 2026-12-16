@@ -1,6 +1,11 @@
 import pytest
 
-from pyperfanalytics.tables import table_capm, table_downside_risk
+from pyperfanalytics.tables import (
+    table_capm,
+    table_downside_risk,
+    table_prob_sharpe_ratio,
+    table_rolling_periods,
+)
 
 
 def test_table_capm(managers_data):
@@ -63,3 +68,17 @@ def test_table_downside_risk(managers_data):
     assert table.loc["Historical ES (95%)", col] == pytest.approx(-0.0513, abs=1e-4)
     assert table.loc["Modified VaR (95%)", col] == pytest.approx(-0.0342, abs=1e-4)
     assert table.loc["Modified ES (95%)", col] == pytest.approx(-0.0610, abs=1e-4)
+
+
+def test_table_prob_sharpe_ratio(managers_data):
+    df = managers_data[["HAM1", "HAM2"]]
+    tbl = table_prob_sharpe_ratio(df, refSR=0.0)
+    assert list(tbl.columns) == ["HAM1", "HAM2"]
+    assert "PSR (refSR=0.0)" in tbl.index
+    assert 0.0 <= tbl.loc["PSR (refSR=0.0)", "HAM1"] <= 1.0
+
+
+def test_table_rolling_periods_unknown_func_raises(managers_data):
+    with pytest.raises(ValueError, match="Unknown function"):
+        table_rolling_periods(managers_data[["HAM1"]], periods=[12], funcs=["nonexistent_metric"])
+
