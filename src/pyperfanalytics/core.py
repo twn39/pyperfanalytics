@@ -72,7 +72,7 @@ def return_calculate(prices: pd.Series | pd.DataFrame, method: str = "discrete")
         Returns series.
     r"""
     if method in ["discrete", "simple", "arithmetic"]:
-        return prices.pct_change()
+        return prices.pct_change(fill_method=None)
     elif method in ["log", "compound", "continuous"]:
         return np.log(prices.astype(float)).diff()  # type: ignore
     elif method in ["diff", "difference"]:
@@ -293,19 +293,19 @@ sd_annualized = std_dev_annualized
 
 @overload
 def downside_deviation(
-    R: pd.Series, MAR: float = 0.0, method: str = "full", potential: bool = False
+    R: pd.Series, MAR: float | pd.Series = 0.0, method: str = "full", potential: bool = False
 ) -> float: ...
 
 
 @overload
 def downside_deviation(
-    R: pd.DataFrame, MAR: float = 0.0, method: str = "full", potential: bool = False
+    R: pd.DataFrame, MAR: float | pd.Series = 0.0, method: str = "full", potential: bool = False
 ) -> pd.Series: ...
 
 
 def downside_deviation(
     R: pd.Series | pd.DataFrame,
-    MAR: float = 0.0,
+    MAR: float | pd.Series = 0.0,
     method: str = "full",
     potential: bool = False,
 ) -> float | pd.Series:
@@ -340,7 +340,18 @@ def downside_deviation(
     float or pd.Series
         Downside deviation (or potential).
     r"""
-    def _calc(s: pd.Series, mar: float, meth: str, pot: bool) -> float:
+    def _calc(s: pd.Series, mar: float | pd.Series, meth: str, pot: bool) -> float:
+        if isinstance(mar, pd.Series):
+            aligned = pd.concat([s, mar], axis=1).dropna()
+            if aligned.empty:
+                return 0.0
+            s_a, m_a = aligned.iloc[:, 0], aligned.iloc[:, 1]
+            mask = s_a < m_a
+            n = len(s_a) if meth == "full" else int(mask.sum())
+            if n == 0:
+                return 0.0
+            diff = m_a[mask] - s_a[mask]
+            return float(diff.sum() / n) if pot else float(np.sqrt((diff**2).sum() / n))
         s = s.dropna()
         under = s[s < mar]
         n = len(s) if meth == "full" else len(under)
@@ -583,11 +594,11 @@ def volatility_skewness(
     def _calc(s: pd.Series, mar: float, st: str) -> float:
         s = s.dropna()
         if st == "volatility":
-            up = upside_risk(s, MAR=mar, method="full", stat="risk")
-            dn = downside_deviation(s, MAR=mar, method="full")
-        elif st == "variance":
             up = upside_risk(s, MAR=mar, method="full", stat="variance")
             dn = downside_deviation(s, MAR=mar, method="full") ** 2
+        elif st == "variability":
+            up = upside_risk(s, MAR=mar, method="full", stat="risk")
+            dn = downside_deviation(s, MAR=mar, method="full")
         elif st == "potential":
             up = upside_risk(s, MAR=mar, method="full", stat="potential")
             dn = downside_deviation(s, MAR=mar, method="full", potential=True)
@@ -772,8 +783,8 @@ def return_geltner(R: pd.Series | pd.DataFrame) -> pd.Series | pd.DataFrame:
         from statsmodels.tsa.stattools import acf
 
         rho = acf(s_clean, nlags=1, fft=False)[1]
-        lag_s = s.shift(1)
-        return (s - lag_s * rho) / (1 - rho)
+        cleaned = (s_clean - s_clean.shift(1) * rho) / (1 - rho)
+        return cleaned.reindex(s.index)
 
     if isinstance(R, pd.DataFrame):
         return R.apply(_calc)

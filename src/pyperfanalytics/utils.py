@@ -105,7 +105,8 @@ def skewness(R: pd.Series | pd.DataFrame, method: str = "moment") -> float | pd.
         elif meth == "fisher":
             if n < 3:
                 return np.nan
-            return ((np.sqrt(n * (n - 1)) / (n - 2)) * (np.mean(s**3))) / (np.mean(s**2) ** (1.5))
+            y = s - s.mean()
+            return ((np.sqrt(n * (n - 1)) / (n - 2)) * np.mean(y**3)) / (np.mean(y**2) ** (1.5))
         elif meth == "sample":
             if n < 3:
                 return np.nan
@@ -158,10 +159,7 @@ def kurtosis(R: pd.Series | pd.DataFrame, method: str = "excess") -> float | pd.
         elif meth == "fisher":
             if n < 4:
                 return np.nan
-            # R's fisher is raw (NO centering)
-            r2 = np.mean(s**2)
-            r4 = np.mean(s**4)
-            return ((n + 1) * (n - 1) * ((r4 / r2**2) - (3 * (n - 1)) / (n + 1))) / ((n - 2) * (n - 3))
+            return ((n + 1) * (n - 1) * ((m4 / m2**2) - (3 * (n - 1)) / (n + 1))) / ((n - 2) * (n - 3))
         elif meth == "sample":
             if n < 4:
                 return np.nan

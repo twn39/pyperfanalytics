@@ -57,6 +57,8 @@ def _verify_portfolio_args(R, weights, portfolio_method):
             if len(w) != R.shape[1]:
                 raise ValueError("Length of weights must match the number of columns in R.")
         return w
+    if portfolio_method != "single" and isinstance(R, pd.DataFrame):
+        return np.ones(R.shape[1], dtype=float) / R.shape[1]
     return None
 
 
@@ -72,8 +74,8 @@ def var_historical(
     w = _verify_portfolio_args(R, weights, portfolio_method)
     alpha = 1 - p if p >= 0.5 else p
 
-    if weights is None or portfolio_method == "single":
-        if weights is not None and isinstance(R, pd.DataFrame):
+    if portfolio_method == "single":
+        if w is not None and isinstance(R, pd.DataFrame):
             Rp = R @ w
             return -np.percentile(Rp.dropna(), alpha * 100)
         else:
@@ -86,6 +88,7 @@ def var_historical(
 
     if not isinstance(R, pd.DataFrame):
         raise ValueError("R must be a DataFrame for portfolio risk decomposition.")
+    assert w is not None
 
     Rp = R @ w
     hvar = -np.percentile(Rp.dropna(), alpha * 100)
@@ -125,8 +128,8 @@ def var_gaussian(
 
     z = norm.ppf(alpha)
 
-    if weights is None or portfolio_method == "single":
-        if weights is not None and isinstance(R, pd.DataFrame):
+    if portfolio_method == "single":
+        if w is not None and isinstance(R, pd.DataFrame):
             Rp = R @ w
             return -Rp.mean() - z * Rp.std(ddof=1)
         else:
@@ -136,10 +139,11 @@ def var_gaussian(
 
     if not isinstance(R, pd.DataFrame):
         raise ValueError("R must be a DataFrame for portfolio risk decomposition.")
+    assert w is not None
 
     mu = R.mean().values
     location = float(w.T @ mu)
-    sigma = R.cov(ddof=1).values * (len(R) - 1) / len(R)
+    sigma = R.cov(ddof=1).values
     pm2 = float(w.T @ sigma @ w)
     VaR = -location - z * np.sqrt(pm2)
 
@@ -175,8 +179,8 @@ def var_modified(
     alpha = 1 - p if p >= 0.5 else p
     z = norm.ppf(alpha)
 
-    if weights is None or portfolio_method == "single":
-        if weights is not None and isinstance(R, pd.DataFrame):
+    if portfolio_method == "single":
+        if w is not None and isinstance(R, pd.DataFrame):
             Rp = R @ w
             return _var_modified_single_series(Rp, p)
         else:
@@ -201,6 +205,7 @@ def var_modified(
 
     if not isinstance(R, pd.DataFrame):
         raise ValueError("R must be a DataFrame for portfolio risk decomposition.")
+    assert w is not None
 
     mu = R.mean().values
     location = float(w.T @ mu)
@@ -285,8 +290,8 @@ def es_historical(
     w = _verify_portfolio_args(R, weights, portfolio_method)
     alpha = 1 - p if p >= 0.5 else p
 
-    if weights is None or portfolio_method == "single":
-        if weights is not None and isinstance(R, pd.DataFrame):
+    if portfolio_method == "single":
+        if w is not None and isinstance(R, pd.DataFrame):
             Rp = R @ w
             return _es_historical_single_series(Rp, p)
         else:
@@ -303,6 +308,7 @@ def es_historical(
 
     if not isinstance(R, pd.DataFrame):
         raise ValueError("R must be a DataFrame for portfolio risk decomposition.")
+    assert w is not None
 
     Rp = R @ w
     hvar = -np.percentile(Rp.dropna(), alpha * 100)
@@ -353,8 +359,8 @@ def es_gaussian(
     alpha = 1 - p if p >= 0.5 else p
     z = norm.ppf(alpha)
 
-    if weights is None or portfolio_method == "single":
-        if weights is not None and isinstance(R, pd.DataFrame):
+    if portfolio_method == "single":
+        if w is not None and isinstance(R, pd.DataFrame):
             Rp = R @ w
             return -Rp.mean() + norm.pdf(z) * Rp.std(ddof=1) / alpha
         else:
@@ -364,10 +370,11 @@ def es_gaussian(
 
     if not isinstance(R, pd.DataFrame):
         raise ValueError("R must be a DataFrame for portfolio risk decomposition.")
+    assert w is not None
 
     mu = R.mean().values
     location = float(w.T @ mu)
-    sigma = R.cov(ddof=1).values * (len(R) - 1) / len(R)
+    sigma = R.cov(ddof=1).values
     pm2 = float(w.T @ sigma @ w)
     ES = -location + norm.pdf(z) * np.sqrt(pm2) / alpha
 
@@ -393,6 +400,7 @@ def es_modified(
     portfolio_method: str = "single",
     M3: np.ndarray | None = None,
     M4: np.ndarray | None = None,
+    operational: bool = True,
 ) -> Any:
     r"""
     Calculate Modified (Cornish-Fisher) Expected Shortfall, with optional portfolio decomposition.
@@ -403,10 +411,10 @@ def es_modified(
     alpha = 1 - p if p >= 0.5 else p
     z = norm.ppf(alpha)
 
-    if weights is None or portfolio_method == "single":
-        if weights is not None and isinstance(R, pd.DataFrame):
+    if portfolio_method == "single":
+        if w is not None and isinstance(R, pd.DataFrame):
             Rp = R @ w
-            return _es_modified_single_series(Rp, p)
+            return _es_modified_single_series(Rp, p, operational=operational)
         else:
 
             def _calc(s: pd.Series) -> float:
@@ -433,12 +441,18 @@ def es_modified(
                     )
                     / alpha
                 )
-                return -mu + np.sqrt(m2) * E
+                es_val = -mu + np.sqrt(m2) * E
+                if operational:
+                    mvar = -mu - h * np.sqrt(m2)
+                    if es_val < mvar:
+                        return float(mvar)
+                return float(es_val)
 
             return R.apply(_calc) if isinstance(R, pd.DataFrame) else _calc(R)
 
     if not isinstance(R, pd.DataFrame):
         raise ValueError("R must be a DataFrame for portfolio risk decomposition.")
+    assert w is not None
 
     mu = R.mean().values
     location = float(w.T @ mu)
@@ -490,26 +504,31 @@ def es_modified(
         / alpha
     )
     MES = -location + np.sqrt(pm2) * E
+    MVaR = -location - h * np.sqrt(pm2)
 
-    derMES = (
-        -mu
-        + E * dpm2 / (2.0 * np.sqrt(pm2))
-        - np.sqrt(pm2) * E * h * derh
-        + norm.pdf(h)
-        * np.sqrt(pm2)
-        / alpha
-        * (
-            derh
+    if operational and MES < MVaR:
+        MES = MVaR
+        derMES = -mu - h * dpm2 / (2.0 * np.sqrt(pm2)) - np.sqrt(pm2) * derh
+    else:
+        derMES = (
+            -mu
+            + E * dpm2 / (2.0 * np.sqrt(pm2))
+            - np.sqrt(pm2) * E * h * derh
+            + norm.pdf(h)
+            * np.sqrt(pm2)
+            / alpha
             * (
-                h**2 * skew / 2.0
-                + (6.0 * h**5 - 36.0 * h**3 + 18.0 * h) * (skew**2) / 72.0
-                + (4.0 * h**3 - 4.0 * h) * exkurt / 24.0
+                derh
+                * (
+                    h**2 * skew / 2.0
+                    + (6.0 * h**5 - 36.0 * h**3 + 18.0 * h) * (skew**2) / 72.0
+                    + (4.0 * h**3 - 4.0 * h) * exkurt / 24.0
+                )
+                + h**3 * derskew / 6.0
+                + (h**6 - 9.0 * h**4 + 9.0 * h**2 + 3.0) * skew * derskew / 36.0
+                + (h**4 - 2.0 * h**2 - 1.0) * derexkurt / 24.0
             )
-            + h**3 * derskew / 6.0
-            + (h**6 - 9.0 * h**4 + 9.0 * h**2 + 3.0) * skew * derskew / 36.0
-            + (h**4 - 2.0 * h**2 - 1.0) * derexkurt / 24.0
         )
-    )
 
     contrib = w * derMES
     pct_contrib = contrib / MES
@@ -524,7 +543,7 @@ def es_modified(
         }
 
 
-def _es_modified_single_series(s: pd.Series, p: float) -> float:
+def _es_modified_single_series(s: pd.Series, p: float, operational: bool = True) -> float:
     from scipy.stats import norm
 
     s = s.dropna()
@@ -547,7 +566,12 @@ def _es_modified_single_series(s: pd.Series, p: float) -> float:
         )
         / alpha
     )
-    return -mu + np.sqrt(m2) * E
+    es_val = -mu + np.sqrt(m2) * E
+    if operational:
+        mvar = -mu - h * np.sqrt(m2)
+        if es_val < mvar:
+            return float(mvar)
+    return float(es_val)
 
 
 def tracking_error(
@@ -882,9 +906,9 @@ def cdar_beta(
     from pyperfanalytics.drawdowns import cdd, find_drawdowns
 
     if type == "average":
-        p = 1.0  # Will be 1-p = 0
+        p = 0.0
     elif type == "max":
-        p = 0.0  # Will be 1-p = 1
+        p = 1.0
 
     p_use = 1.0 - p
 
@@ -906,43 +930,17 @@ def cdar_beta(
         col_results = []
         b_full = rb_df[rb_col].dropna()
 
-        # Drawdowns of benchmark
-        dd_rm = find_drawdowns(b_full, geometric=geometric)
-        ret_rm = dd_rm["return"]
-
-        if len(ret_rm) == 0:
-            results.append([np.nan] * len(ra_cols))
-            continue
-
-        q_quantile = np.quantile(ret_rm, p_use)
-        # Indices of worst drawdowns
-        indices = np.where(ret_rm <= q_quantile)[0]
-
-        cdd_val = 0.0
-        if type == "average":
-            cdd_val = np.mean(ret_rm)
-        elif type == "max":
-            cdd_val = np.min(ret_rm)
-        else:
-            cdd_val = cdd(b_full, p=p, geometric=geometric, invert=False)
-
-        if cdd_val == 0 or len(indices) == 0:
-            results.append([np.nan] * len(ra_cols))
-            continue
-
         for ra_col in ra_cols:
             a_full = ra_df[ra_col].dropna()
-            # Align
-            merged = pd.concat([a_full, b_full], axis=1).dropna()
+            merged = pd.concat([a_full, b_full], axis=1, sort=True).dropna()
+            if merged.empty:
+                col_results.append(np.nan)
+                continue
+
             a = merged.iloc[:, 0]
+            b = merged.iloc[:, 1]
 
-            # Recalculate drawdowns of benchmark on aligned data?
-            # PerformanceAnalytics uses full Rm drawdowns, then subsets R.
-            # But the dates must match. It just uses row indices: R[from:to]
-            # Since R and Rm are checked to have same rows in R code, we use merged indices.
-
-            # To match R perfectly, we must assume aligned indices
-            dd_rm_aligned = find_drawdowns(merged.iloc[:, 1], geometric=geometric)
+            dd_rm_aligned = find_drawdowns(b, geometric=geometric)
             ret_rm_a = dd_rm_aligned["return"]
 
             if len(ret_rm_a) == 0:
@@ -952,15 +950,24 @@ def cdar_beta(
             q_quantile_a = np.quantile(ret_rm_a, p_use)
             indices_a = np.where(ret_rm_a <= q_quantile_a)[0]
 
+            if type == "average":
+                cdd_val = float(np.mean(ret_rm_a))
+            elif type == "max":
+                cdd_val = float(np.min(ret_rm_a))
+            else:
+                cdd_val = float(cdd(b, p=p, geometric=geometric, invert=False))
+
+            if cdd_val == 0 or len(indices_a) == 0:
+                col_results.append(np.nan)
+                continue
+
             sum_dd_R = 0.0
-            # R uses 1-based indexing for from/trough, so we subtract 1 for 0-based
             from_a = dd_rm_aligned["from"] - 1
             trough_a = dd_rm_aligned["trough"] - 1
 
             for idx in indices_a:
                 start = from_a[idx]
                 end = trough_a[idx]
-                # inclusive range
                 temp_r = a.iloc[start : end + 1]
                 if geometric:
                     cumul_r = (1 + temp_r).prod() - 1
@@ -1231,6 +1238,7 @@ def es(
     M3: np.ndarray | None = None,
     M4: np.ndarray | None = None,
     invert: bool = False,
+    operational: bool = True,
 ) -> Any:
     r"""
     Unified Expected Shortfall (CVaR / ETL) entrypoint supporting ``"modified"``,
@@ -1242,7 +1250,9 @@ def es(
     """
     R_in = return_clean(R, method=clean) if clean != "none" else R
     if method == "modified":
-        res = es_modified(R_in, p=p, weights=weights, portfolio_method=portfolio_method, M3=M3, M4=M4)
+        res = es_modified(
+            R_in, p=p, weights=weights, portfolio_method=portfolio_method, M3=M3, M4=M4, operational=operational
+        )
     elif method == "gaussian":
         res = es_gaussian(R_in, p=p, weights=weights, portfolio_method=portfolio_method)
     elif method == "historical":
@@ -1382,9 +1392,8 @@ def std_dev(
     w = _verify_portfolio_args(R, weights, portfolio_method)
     R_in = return_clean(R, method=clean) if clean != "none" else R
 
-    if weights is None or portfolio_method == "single":
-        if weights is not None and isinstance(R_in, pd.DataFrame):
-            assert w is not None
+    if portfolio_method == "single":
+        if w is not None and isinstance(R_in, pd.DataFrame):
             Rp = R_in @ w
             return float(Rp.dropna().std(ddof=ddof))
         if isinstance(R_in, pd.DataFrame):

@@ -10,26 +10,24 @@ from pyperfanalytics.returns import (
 
 
 def test_capture_ratios(managers_data):
-    # Benchmark from R:
-    # Up Capture: 0.6346612
-    # Down Capture: 0.2076304
+    # Benchmarks from R PerformanceAnalytics 2.1.0:
+    # geometric=TRUE (default):  Up 0.3215403, Down 0.3770993
+    # geometric=FALSE:           Up 0.6346612, Down 0.2076304
     ra = managers_data["HAM1"]
     rb = managers_data["SP500 TR"]
 
-    uc = up_capture(ra, rb)
-    dc = down_capture(ra, rb)
-
-    assert uc == pytest.approx(0.6346612, abs=1e-6)
-    assert dc == pytest.approx(0.2076304, abs=1e-6)
+    assert up_capture(ra, rb) == pytest.approx(0.3215403, abs=1e-6)
+    assert down_capture(ra, rb) == pytest.approx(0.3770993, abs=1e-6)
+    assert up_capture(ra, rb, geometric=False) == pytest.approx(0.6346612, abs=1e-6)
+    assert down_capture(ra, rb, geometric=False) == pytest.approx(0.2076304, abs=1e-6)
 
 
 def test_up_down_ratios_methods(managers_data):
     ra = managers_data["HAM1"]
     rb = managers_data["SP500 TR"]
 
-    # Capture matches
-    res = up_down_ratios(ra, rb, method="Capture", side="Up")
-    assert res == pytest.approx(0.6346612, abs=1e-6)
+    assert up_down_ratios(ra, rb, method="Capture", side="Up") == pytest.approx(0.3215403, abs=1e-6)
+    assert up_down_ratios(ra, rb, method="Capture", side="Up", geometric=False) == pytest.approx(0.6346612, abs=1e-6)
 
 
 def test_deviation_metrics(managers_data):

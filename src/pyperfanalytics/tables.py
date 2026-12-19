@@ -188,7 +188,7 @@ def table_capm(
             # Align
             merged = pd.concat([ra_df[ra_col], rb_df[rb_col]], axis=1).dropna()
             if merged.empty:
-                results.append([np.nan] * 13)
+                results.append([np.nan] * 12)
                 continue
 
             xRa = return_excess(merged.iloc[:, 0], Rf)
@@ -294,11 +294,17 @@ def table_downside_risk(
 
     columns = r_df.columns
 
-    # Fetch Rf mean for label
-    if isinstance(Rf, (pd.Series, pd.DataFrame)):
-        rf_val = Rf.mean()
+    # Fetch Rf mean for label, keep series if time-varying
+    if isinstance(Rf, pd.DataFrame):
+        rf_col = Rf.iloc[:, 0]
+        rf_mar: float | pd.Series = rf_col
+        rf_val = float(rf_col.mean())
+    elif isinstance(Rf, pd.Series):
+        rf_mar = Rf
+        rf_val = float(Rf.mean())
     else:
-        rf_val = Rf
+        rf_mar = float(Rf)
+        rf_val = float(Rf)
 
     results = []
     for col in columns:
@@ -312,7 +318,7 @@ def table_downside_risk(
             gain_deviation(x),
             loss_deviation(x),
             downside_deviation(x, MAR=MAR),
-            downside_deviation(x, MAR=float(rf_val)), # type: ignore
+            downside_deviation(x, MAR=rf_mar),
             downside_deviation(x, MAR=0),
             max_drawdown(x),
             -var_historical(x, p=p),
@@ -343,7 +349,9 @@ def table_downside_risk(
     return res_df.round(digits)
 
 
-def table_capture_ratios(Ra: pd.Series | pd.DataFrame, Rb: pd.Series | pd.DataFrame, digits: int = 4) -> pd.DataFrame:
+def table_capture_ratios(
+    Ra: pd.Series | pd.DataFrame, Rb: pd.Series | pd.DataFrame, digits: int = 4, geometric: bool = True
+) -> pd.DataFrame:
     r"""
     Up and Down Market Capture Ratio Table.
 
@@ -393,15 +401,17 @@ def table_capture_ratios(Ra: pd.Series | pd.DataFrame, Rb: pd.Series | pd.DataFr
 
     results = []
     for ra_col in ra_cols:
-        uc = up_capture(ra_df[ra_col], rb_df[benchmark_col])
-        dc = down_capture(ra_df[ra_col], rb_df[benchmark_col])
+        uc = up_capture(ra_df[ra_col], rb_df[benchmark_col], geometric=geometric)
+        dc = down_capture(ra_df[ra_col], rb_df[benchmark_col], geometric=geometric)
         results.append([uc, dc])
 
     res_df = pd.DataFrame(results, index=ra_cols, columns=["Up Capture", "Down Capture"])
     return res_df.round(digits)
 
 
-def table_up_down_ratios(Ra: pd.Series | pd.DataFrame, Rb: pd.Series | pd.DataFrame, digits: int = 4) -> pd.DataFrame:
+def table_up_down_ratios(
+    Ra: pd.Series | pd.DataFrame, Rb: pd.Series | pd.DataFrame, digits: int = 4, geometric: bool = True
+) -> pd.DataFrame:
     r"""
     Up and Down Market Ratios Table.
 
@@ -444,7 +454,7 @@ def table_up_down_ratios(Ra: pd.Series | pd.DataFrame, Rb: pd.Series | pd.DataFr
         metrics = []
         for method in ["Capture", "Number", "Percent"]:
             for side in ["Up", "Down"]:
-                val = up_down_ratios(ra_df[ra_col], rb_df[benchmark_col], method=method, side=side)
+                val = up_down_ratios(ra_df[ra_col], rb_df[benchmark_col], method=method, side=side, geometric=geometric)
                 metrics.append(val)
         results.append(metrics)
 
@@ -1236,11 +1246,11 @@ def table_drawdowns_ratio(
 
         ster = sterling_ratio(x, scale=scale)
         calm = calmar_ratio(x, scale=scale)
-        burk = burke_ratio(x, Rf=Rf)
+        burk = burke_ratio(x, Rf=Rf, scale=scale)
         pain_idx = pain_index(x)
         ulcer = ulcer_index(x)
-        pr = pain_ratio(x, Rf=Rf)
-        mr = martin_ratio(x, Rf=Rf)
+        pr = pain_ratio(x, Rf=Rf, scale=scale)
+        mr = martin_ratio(x, Rf=Rf, scale=scale)
 
         row = [ster, calm, burk, pain_idx, ulcer, pr, mr]
         results.append(row)

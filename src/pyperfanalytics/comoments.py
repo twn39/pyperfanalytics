@@ -370,7 +370,7 @@ def _calc_VM3kstat(Xc, Xc2, M11, M21, M22, M31, M42, M33, T_obs, N_assets):
                     + ciij_S31S11 * S31[k, i] * S11[k, i]
                     + ciij_S40S02 * S22[i, i] * S11[k, k]
                     + ciij_S21_2 * S21[k, i] ** 2
-                    + ciij_S12S30 * S21[i, k] * S21[i, i]
+                    + ciij_S12S30 * S21[k, i] * S21[i, i]
                     + ciii_S6 * S42[k, i]
                 )
                 sum_phi_iik += 3.0 * val
@@ -396,9 +396,9 @@ def _calc_VM3kstat(Xc, Xc2, M11, M21, M22, M31, M42, M33, T_obs, N_assets):
                     + cijk_S022S200 * S22[k, i] * S11[j, j]
                     + cijk_S022S200 * S22[j, i] * S11[k, k]
                     + cijk_S111_2 * S111**2
-                    + cijk_S102S120 * S21[i, k] * S21[i, j]
-                    + cijk_S102S120 * S21[j, k] * S21[j, i]
-                    + cijk_S102S120 * S21[k, j] * S21[k, i]
+                    + cijk_S102S120 * S21[k, i] * S21[j, i]
+                    + cijk_S102S120 * S21[k, j] * S21[i, j]
+                    + cijk_S102S120 * S21[j, k] * S21[i, k]
                     + ciii_S6 * S222
                 )
                 sum_phi_ijk += 6.0 * val
@@ -418,8 +418,8 @@ def _calc_VM3kstat(Xc, Xc2, M11, M21, M22, M31, M42, M33, T_obs, N_assets):
             val = (
                 c_S11_3 * S11[j, i] ** 3
                 + (c_S02S20S11 * S11[i, i] * S11[j, j] + c_S22S11 * S22[j, i]) * S11[j, i]
-                + c_S13S20 * S31[i, j] * S11[i, i]
-                + c_S13S20 * S31[j, i] * S11[j, j]
+                + c_S13S20 * S31[j, i] * S11[i, i]
+                + c_S13S20 * S31[i, j] * S11[j, j]
                 + c_S21S12 * S21[j, i] * S21[i, j]
                 + c_S03S30 * S21[i, i] * S21[j, j]
                 + ciii_S6 * S33[j, i]
@@ -572,7 +572,7 @@ def _calc_CM3_Simaan(Xc, Xc2, margskewsroot, M11, M21, M22, M31, M42, M51, T_obs
                         cm3_sum += val
                         continue
                     else:
-                        mult = 3.0
+                        mult = 1.0
                         temp_ii = (
                             M51[i, k]
                             - M21[i, k] * M21[i, i]
@@ -596,7 +596,7 @@ def _calc_CM3_Simaan(Xc, Xc2, margskewsroot, M11, M21, M22, M31, M42, M51, T_obs
                         )
                 else:
                     if j == k:
-                        mult = 3.0
+                        mult = 1.0
                         temp_ii = (
                             M42[i, j]
                             - M21[j, i] * M21[i, i]
@@ -619,7 +619,7 @@ def _calc_CM3_Simaan(Xc, Xc2, margskewsroot, M11, M21, M22, M31, M42, M51, T_obs
                             * (M21[j, j] ** 2 * temp_ii + 2.0 * M21[i, i] * M21[j, j] * temp_jj)
                         )
                     else:
-                        mult = 6.0
+                        mult = 2.0
                         S411 = np.mean(Xc[:, i] ** 4 * Xc[:, j] * Xc[:, k])
                         S141 = np.mean(Xc[:, i] * Xc[:, j] ** 4 * Xc[:, k])
                         S114 = np.mean(Xc[:, i] * Xc[:, j] * Xc[:, k] ** 4)
@@ -686,7 +686,7 @@ def _calc_CM3_CC(
                         cm3_sum += val
                         continue
                     else:
-                        mult = 2.0
+                        mult = 1.0
                         temp_ii4 = (
                             M61[i, k]
                             - M21[i, k] * margkurts[i]
@@ -699,7 +699,7 @@ def _calc_CM3_CC(
                             M32[k, i]
                             - margvars[k] * M21[i, k]
                             - margskews[k] * margvars[i]
-                            - 2.0 * M21[i, k] * M11[i, k]
+                            - 2.0 * M21[k, i] * M11[i, k]
                         )
                         val = (
                             3.0
@@ -712,7 +712,7 @@ def _calc_CM3_CC(
                         )
                 else:
                     if j == k:
-                        mult = 2.0
+                        mult = 1.0
                         temp_ii2 = (
                             M32[i, j]
                             - margvars[i] * M21[j, i]
@@ -737,7 +737,7 @@ def _calc_CM3_CC(
                             / 2.0
                         )
                     else:
-                        mult = 6.0
+                        mult = 1.0
                         S511 = np.mean(Xc[:, i] ** 5 * Xc[:, j] * Xc[:, k])
                         S151 = np.mean(Xc[:, i] * Xc[:, j] ** 5 * Xc[:, k])
                         S115 = np.mean(Xc[:, i] * Xc[:, j] * Xc[:, k] ** 5)
@@ -1587,7 +1587,7 @@ def _calc_CM4_CC(Xc, Xc2, m11, m21, m22, m31, m32, m33, m41, r3, r5, r6, r7, mar
                             - m21[ii, ii] * S62 / T_obs
                             - 6.0 * m41[ii, ii] * m41[ll, ii]
                             + 18.0 * m41[ii, ii] * m21[ll, ii] * m11[ii, ii]
-                            + 6.0 * m41[ii, ii] * m21[ll, ii] * m11[ll, ii]
+                            + 6.0 * m41[ii, ii] * m21[ii, ii] * m11[ll, ii]
                         )
                         temp_ll = (
                             m33[ll, ii]
@@ -2294,7 +2294,7 @@ def m2_shrink(R, targets=1, f=None):
 
     if isinstance(targets, int):
         targets = [targets]
-    targets = list(targets)
+    targets = sorted(set(targets))
     if not targets:
         raise ValueError("No targets selected")
     for t in targets:
@@ -2421,7 +2421,7 @@ def m3_shrink(R, targets=1, f=None, unbiasedMSE=False, as_mat=True):
 
     if isinstance(targets, int):
         targets = [targets]
-    targets = list(targets)
+    targets = sorted(set(targets))
     if not targets:
         raise ValueError("No targets selected")
     for t in targets:
@@ -2573,7 +2573,7 @@ def m3_shrink(R, targets=1, f=None, unbiasedMSE=False, as_mat=True):
             )
             iter_idx += 1
         elif t == 5:
-            margskewsroot = np.sign(margskews) * np.abs(margskews) ** (1.0 / 3.0)
+            margskewsroot = np.where(margskews != 0, np.abs(margskews) ** (-2.0 / 3.0), 0.0)
             m51 = ((Xc**5).T @ Xc) / T_obs
             b[iter_idx] -= _calc_CM3_Simaan(Xc, Xc2, margskewsroot, m11, m21, m22, m31, m42, m51, T_obs, N_assets)
             iter_idx += 1
@@ -2609,7 +2609,7 @@ def m4_shrink(R, targets=1, f=None, as_mat=True):
 
     if isinstance(targets, int):
         targets = [targets]
-    targets = list(targets)
+    targets = sorted(set(targets))
     if not targets:
         raise ValueError("No targets selected")
     for t in targets:

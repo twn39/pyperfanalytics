@@ -51,11 +51,11 @@ def test_market_timing(managers_data):
     assert res_tm.loc["HAM1 to SP500 TR", "Beta"] == pytest.approx(0.3843016, abs=1e-6)
     assert res_tm.loc["HAM1 to SP500 TR", "Gamma"] == pytest.approx(-0.9646121, abs=1e-6)
 
-    # R Benchmarks HM
-    #                      Alpha     Beta    Gamma
-    # HAM1 to SP500 TR 0.01006957 0.324894 0.133821
+    # R 2.1.0 Benchmarks HM (Henriksson & Merton 1981: reg2 = pmax(0, -xRb))
+    #                      Alpha     Beta      Gamma
+    # HAM1 to SP500 TR 0.01006957 0.324894 -0.133821
 
     res_hm = market_timing(ham1, sp500, method="HM")
     assert res_hm.loc["HAM1 to SP500 TR", "Alpha"] == pytest.approx(0.01006957, abs=1e-6)
     assert res_hm.loc["HAM1 to SP500 TR", "Beta"] == pytest.approx(0.324894, abs=1e-6)
-    assert res_hm.loc["HAM1 to SP500 TR", "Gamma"] == pytest.approx(0.133821, abs=1e-6)
+    assert res_hm.loc["HAM1 to SP500 TR", "Gamma"] == pytest.approx(-0.133821, abs=1e-6)

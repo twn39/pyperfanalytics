@@ -302,7 +302,7 @@ def total_risk(
             b = merged.iloc[:, 1]
 
             sys_risk = systematic_risk(a, b, Rf=Rf, scale=scale)
-            spec_risk = specific_risk(a, b, Rf=Rf)
+            spec_risk = specific_risk(a, b, Rf=Rf, scale=scale)
 
             # TotalRisk = sqrt(SystematicRisk^2 + SpecificRisk^2)
             # Both sys_risk and spec_risk are already annualized and use sample SD (ddof=1)
@@ -715,9 +715,8 @@ def market_timing(
                     # TM: Rp-Rf = alpha + beta(Rb-Rf) + gamma(Rb-Rf)^2
                     x2 = x1**2
                 elif method == "HM":
-                    # HM: Rp-Rf = alpha + beta(Rb-Rf) + gamma * max(0, Rf-Rb)
-                    # R implementation uses xRb * (-xRb > 0), i.e., min(0, xRb)
-                    x2 = x1.clip(upper=0)
+                    # Henriksson & Merton (1981): Rp-Rf = alpha + beta*(Rb-Rf) + gamma*max(0, -(Rb-Rf))
+                    x2 = (-x1).clip(lower=0)
                 else:
                     raise ValueError("Method must be 'TM' or 'HM'")
 
@@ -901,12 +900,8 @@ def capm_dynamic(
     Rb_df = Rb.to_frame() if is_rb_series else Rb
 
     # Calculate excess returns
-    if isinstance(Rf, (pd.Series, pd.DataFrame)):
-        xRa_raw = Ra_df.sub(Rf, axis=0)
-        xRb_raw = Rb_df.sub(Rf, axis=0)
-    else:
-        xRa_raw = Ra_df - Rf
-        xRb_raw = Rb_df - Rf
+    xRa_raw = return_excess(Ra_df, Rf)
+    xRb_raw = return_excess(Rb_df, Rf)
 
     if method == "ols":
         if Z is None:
@@ -1061,10 +1056,12 @@ def capm_cml(
     slope = capm_cml_slope(Rb, Rf=Rf)
 
     # Standardize Rf to its periodic mean
-    if isinstance(Rf, (pd.Series, pd.DataFrame)):
-        rf_mean = Rf.mean()
+    if isinstance(Rf, pd.DataFrame):
+        rf_mean = float(Rf.iloc[:, 0].mean())
+    elif isinstance(Rf, pd.Series):
+        rf_mean = float(Rf.mean())
     else:
-        rf_mean = Rf
+        rf_mean = float(Rf)
 
     # Standardize inputs
     if isinstance(Ra, pd.Series):

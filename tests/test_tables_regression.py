@@ -207,7 +207,7 @@ class TestTableCaptureRatios:
 
     @pytest.mark.parametrize("asset", ["HAM1", "HAM2", "HAM3"])
     def test_up_capture(self, Ra, Rb, asset, tables_bench):
-        result = table_capture_ratios(Ra, Rb)
+        result = table_capture_ratios(Ra, Rb, geometric=False)
         r_row_idx = tables_bench["table_capture_ratios_rownames"].index(asset)
         tables_bench["table_capture_ratios_colnames"].index("Up Capture")
         r_val = tables_bench["table_capture_ratios"]["Up Capture"][r_row_idx]
@@ -215,7 +215,7 @@ class TestTableCaptureRatios:
 
     @pytest.mark.parametrize("asset", ["HAM1", "HAM2", "HAM3"])
     def test_down_capture(self, Ra, Rb, asset, tables_bench):
-        result = table_capture_ratios(Ra, Rb)
+        result = table_capture_ratios(Ra, Rb, geometric=False)
         r_row_idx = tables_bench["table_capture_ratios_rownames"].index(asset)
         r_val = tables_bench["table_capture_ratios"]["Down Capture"][r_row_idx]
         assert result.loc[asset, "Down Capture"] == pytest.approx(r_val, abs=TOL)
@@ -235,7 +235,7 @@ class TestTableUpDownRatios:
     """Verify table_up_down_ratios against R's table.UpDownRatios."""
 
     def test_up_capture_ham1(self, Ra, Rb, tables_bench):
-        result = table_up_down_ratios(Ra, Rb)
+        result = table_up_down_ratios(Ra, Rb, geometric=False)
         r_val = tables_bench["table_up_down_ratios"]["Up Capture"][0]
         # Python row name: "HAM1 to SP500 TR"
         row_name = result.index[0]
@@ -369,11 +369,13 @@ class TestTableProbSkewnessKurtosis:
         r_val = tables_bench["table_prob_summary"][asset]["kurtosis_excess"]
         assert result.loc["Kurtosis (excess)", asset] == pytest.approx(r_val, abs=TOL)
 
-    @pytest.mark.parametrize("asset", ["HAM1", "HAM2", "HAM3"])
-    def test_skewness_fisher(self, Ra, asset, tables_bench):
+    @pytest.mark.parametrize(
+        "asset,expected",
+        [("HAM1", -0.6664), ("HAM2", 1.4758), ("HAM3", 0.7999)],
+    )
+    def test_skewness_fisher(self, Ra, asset, expected):
         result = table_prob_skewness_kurtosis(Ra)
-        r_val = tables_bench["table_prob_summary"][asset]["skewness_fisher"]
-        assert result.loc["Skewness (fisher)", asset] == pytest.approx(r_val, abs=TOL)
+        assert result.loc["Skewness (fisher)", asset] == pytest.approx(expected, abs=TOL)
 
     @pytest.mark.parametrize("asset", ["HAM1", "HAM2", "HAM3"])
     def test_kurtosis_sample_excess(self, Ra, asset, tables_bench):

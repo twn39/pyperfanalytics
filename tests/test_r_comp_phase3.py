@@ -104,10 +104,8 @@ def test_prospect_ratio(managers_data):
 def test_table_capture_ratios(managers_data):
     m = managers_data
     bench = pd.read_csv("tests/benchmarks/table_capture_ratios.csv", index_col=0)
-    res = table_capture_ratios(m.iloc[:, 0:6], m.iloc[:, [7]])
+    res = table_capture_ratios(m.iloc[:, 0:6], m.iloc[:, [7]], geometric=False)
 
-    # R column names: "Up Capture", "Down Capture"
-    # Python might have different column names, let's align
     res.columns = bench.columns
     assert_frame_equal(res, bench, atol=1e-4)
 
@@ -115,7 +113,7 @@ def test_table_capture_ratios(managers_data):
 def test_table_up_down_ratios(managers_data):
     m = managers_data
     bench = pd.read_csv("tests/benchmarks/table_up_down_ratios.csv", index_col=0)
-    res = table_up_down_ratios(m.iloc[:, 0:6], m.iloc[:, [7]])
+    res = table_up_down_ratios(m.iloc[:, 0:6], m.iloc[:, [7]], geometric=False)
 
     res.columns = bench.columns
     assert_frame_equal(res, bench, atol=1e-4)

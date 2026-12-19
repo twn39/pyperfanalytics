@@ -184,9 +184,9 @@ def test_volatility_skewness_and_return_calculate_log():
     df = pd.DataFrame({"A": s, "B": s * 0.5})
 
     vol_ratio = pa.volatility_skewness(s, MAR=0.0, stat="volatility")
-    var_ratio = pa.volatility_skewness(s, MAR=0.0, stat="variance")
+    var_ratio = pa.volatility_skewness(s, MAR=0.0, stat="variability")
     pot_ratio = pa.volatility_skewness(s, MAR=0.0, stat="potential")
-    assert var_ratio == pytest.approx(vol_ratio**2)
+    assert vol_ratio == pytest.approx(var_ratio**2)
     assert pot_ratio > 0
 
     df_ratio = pa.volatility_skewness(df, MAR=0.0, stat="volatility")

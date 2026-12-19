@@ -189,14 +189,11 @@ def sharpe_ratio(
         risk = es_modified(xR, p=p)
         return _safe_ratio(ret, risk)
     elif FUN == "SemiSD":
-        # R's SharpeRatio(FUN="SemiSD") calls DownsideSharpeRatio.
-        # DSR uses SemiDeviation (MAR=mean(R), method="full") as the risk measure.
-        # Note: SharpeRatio does NOT annualize when FUN="SemiSD" in R.
-        # Reference: PerformanceAnalytics/R/SharpeRatio.R line 219
-        if isinstance(R, pd.DataFrame):
-            risk = R.apply(lambda s: downside_deviation(s, MAR=s.mean(), method="full"))
+        # R's SharpeRatio(FUN="SemiSD") calls DownsideSharpeRatio on excess returns.
+        if isinstance(xR, pd.DataFrame):
+            risk = xR.apply(lambda s: downside_deviation(s, MAR=float(s.dropna().mean()), method="full"))
         else:
-            risk = downside_deviation(R, MAR=R.mean(), method="full")
+            risk = downside_deviation(xR, MAR=float(xR.dropna().mean()), method="full")
 
         return _safe_ratio(ret, risk * np.sqrt(2))
     else:
@@ -416,7 +413,11 @@ def calmar_ratio(R: pd.Series | pd.DataFrame, scale: int | None = None, geometri
 
 
 def up_down_ratios(
-    Ra: pd.Series | pd.DataFrame, Rb: pd.Series | pd.DataFrame, method: str = "Capture", side: str = "Up"
+    Ra: pd.Series | pd.DataFrame,
+    Rb: pd.Series | pd.DataFrame,
+    method: str = "Capture",
+    side: str = "Up",
+    geometric: bool = True,
 ) -> float | pd.Series | pd.DataFrame:
     r"""
     Calculate metrics on up and down markets for the benchmark asset.
@@ -455,9 +456,13 @@ def up_down_ratios(
 
                 if not mask.any():
                     col_results.append(np.nan)
+                elif geometric:
+                    num = float((1 + s_ra[mask]).prod() - 1)
+                    den = float((1 + s_rb[mask]).prod() - 1)
+                    col_results.append(num / den if den != 0 else np.nan)
                 else:
-                    # R code: sum(UpRa)/sum(UpRb)
-                    col_results.append(s_ra[mask].sum() / s_rb[mask].sum())
+                    den = float(s_rb[mask].sum())
+                    col_results.append(float(s_ra[mask].sum()) / den if den != 0 else np.nan)
 
             elif method == "Number":
                 if side == "Up":
@@ -493,18 +498,22 @@ def up_down_ratios(
         return res_df
 
 
-def up_capture(Ra: pd.Series | pd.DataFrame, Rb: pd.Series | pd.DataFrame) -> float | pd.Series | pd.DataFrame:
+def up_capture(
+    Ra: pd.Series | pd.DataFrame, Rb: pd.Series | pd.DataFrame, geometric: bool = True
+) -> float | pd.Series | pd.DataFrame:
     r"""
     Calculate Up Capture Ratio.
     r"""
-    return up_down_ratios(Ra, Rb, method="Capture", side="Up")
+    return up_down_ratios(Ra, Rb, method="Capture", side="Up", geometric=geometric)
 
 
-def down_capture(Ra: pd.Series | pd.DataFrame, Rb: pd.Series | pd.DataFrame) -> float | pd.Series | pd.DataFrame:
+def down_capture(
+    Ra: pd.Series | pd.DataFrame, Rb: pd.Series | pd.DataFrame, geometric: bool = True
+) -> float | pd.Series | pd.DataFrame:
     r"""
     Calculate Down Capture Ratio.
     r"""
-    return up_down_ratios(Ra, Rb, method="Capture", side="Down")
+    return up_down_ratios(Ra, Rb, method="Capture", side="Down", geometric=geometric)
 
 
 def kelly_ratio(
@@ -961,10 +970,7 @@ def modigliani(
     else:
         rb_df = Rb
 
-    if isinstance(Rf, (pd.Series, pd.DataFrame)):
-        rf_mean = Rf.mean()
-    else:
-        rf_mean = Rf
+    rf_series = Rf.iloc[:, 0] if isinstance(Rf, pd.DataFrame) else Rf
 
     ra_cols = ra_df.columns
     rb_cols = rb_df.columns
@@ -973,17 +979,24 @@ def modigliani(
     for rb_col in rb_cols:
         col_results = []
         for ra_col in ra_cols:
-            merged = pd.concat([ra_df[ra_col], rb_df[rb_col]], axis=1).dropna()
-            if merged.empty:
-                col_results.append(np.nan)
-                continue
+            if isinstance(rf_series, pd.Series):
+                merged = pd.concat([ra_df[ra_col], rb_df[rb_col], rf_series], axis=1).dropna()
+                if merged.empty:
+                    col_results.append(np.nan)
+                    continue
+                a, b, rf_aligned = merged.iloc[:, 0], merged.iloc[:, 1], merged.iloc[:, 2]
+                sr_a = sharpe_ratio(a, Rf=rf_aligned, annualize=False, geometric=False)
+                rf_mean = float(rf_aligned.mean())
+            else:
+                merged = pd.concat([ra_df[ra_col], rb_df[rb_col]], axis=1).dropna()
+                if merged.empty:
+                    col_results.append(np.nan)
+                    continue
+                a, b = merged.iloc[:, 0], merged.iloc[:, 1]
+                rf_mean = float(rf_series)
+                sr_a = sharpe_ratio(a, Rf=rf_mean, annualize=False, geometric=False)
 
-            a = merged.iloc[:, 0]
-            b = merged.iloc[:, 1]
-
-            sr_a = sharpe_ratio(a, Rf=rf_mean, annualize=False, geometric=False)
             std_b = b.std(ddof=1)
-
             m2 = sr_a * std_b + rf_mean
             col_results.append(float(m2))
         results.append(col_results)
@@ -1362,29 +1375,23 @@ def omega_sharpe_ratio(R: pd.Series | pd.DataFrame, MAR: float = 0.0) -> float |
 
 def downside_sharpe_ratio(R: pd.Series | pd.DataFrame, Rf: float | pd.Series | pd.DataFrame = 0.0) -> float | pd.Series:
     r"""
-    Downside Sharpe Ratio = mean(R - Rf) / (sqrt(2) * SemiSD(R))
-    SemiSD is calculated wrt mean of returns (not Rf or MAR).
+    Downside Sharpe Ratio = mean(R - Rf) / (sqrt(2) * SemiSD(R - Rf)).
     r"""
-    if isinstance(Rf, (pd.Series, pd.DataFrame)):
-        rf_val = float(Rf.mean()) # type: ignore
-    else:
-        rf_val = float(Rf)
+    xR = return_excess(R, Rf)
 
-    def _calc(s: pd.Series, rf: float) -> float:
+    def _calc(s: pd.Series) -> float:
         s = s.dropna()
         if len(s) == 0:
             return np.nan
         mu_hat = s.mean()
-        # semisd = sqrt(mean((returns - mu_hat)^2 * (returns <= mu_hat)))
         semisd = np.sqrt(np.mean(((s - mu_hat) ** 2) * (s <= mu_hat)))
         if semisd == 0:
             return np.nan
-        return float((mu_hat - rf) / (semisd * np.sqrt(2)))
+        return float(mu_hat / (semisd * np.sqrt(2)))
 
-    if isinstance(R, pd.DataFrame):
-        return R.apply(_calc, rf=rf_val)
-    else:
-        return _calc(R, rf_val)
+    if isinstance(xR, pd.DataFrame):
+        return xR.apply(_calc)
+    return _calc(xR)
 
 
 
@@ -1451,8 +1458,8 @@ def annualized_excess_return(
             a = merged.iloc[:, 0]
             b = merged.iloc[:, 1]
 
-            rpa = return_annualized(a, scale=scale, geometric=geometric)
-            rba = return_annualized(b, scale=scale, geometric=geometric)
+            rpa = return_annualized(a, scale=scale, geometric=True)
+            rba = return_annualized(b, scale=scale, geometric=True)
 
             if geometric:
                 val = (1 + rpa) / (1 + rba) - 1
@@ -1496,10 +1503,22 @@ def bernardo_ledoit_ratio(R: pd.Series | pd.DataFrame) -> float | pd.Series:
 
 def d_ratio(R: pd.Series | pd.DataFrame) -> float | pd.Series:
     r"""
-    Calculate D Ratio.
-    Absolute sum of negative returns / Sum of positive returns (Inverse of Bernardo-Ledoit).
+    Calculate D Ratio (Carl Bacon, 2008).
+
+    ``(n_d * sum(max(-R, 0))) / (n_u * sum(max(R, 0)))``.
     r"""
-    return 1.0 / bernardo_ledoit_ratio(R)
+
+    def _calc(s: pd.Series) -> float:
+        s = s.dropna()
+        pos = s[s > 0]
+        neg = s[s < 0]
+        if len(pos) == 0 or pos.sum() == 0:
+            return np.inf
+        return float((len(neg) * abs(neg.sum())) / (len(pos) * pos.sum()))
+
+    if isinstance(R, pd.DataFrame):
+        return R.apply(_calc)
+    return _calc(R)
 
 
 def rachev_ratio(

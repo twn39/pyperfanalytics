@@ -119,7 +119,7 @@ def test_cross_verification(request, dataset_f, bench_f, asset, rb_key):
 
     assert pa.omega_excess_return(ra, rb, MAR=rf.mean()) == pytest.approx(bench_data["OmegaExcessReturn"], abs=tol)
     assert pa.omega_sharpe_ratio(ra, MAR=rf.mean()) == pytest.approx(bench_data["OmegaSharpeRatio"], abs=tol)
-    assert pa.downside_sharpe_ratio(ra, Rf=rf) == pytest.approx(bench_data["DownsideSharpeRatio"], abs=tol)
+    assert pa.downside_sharpe_ratio(ra, Rf=rf.mean()) == pytest.approx(bench_data["DownsideSharpeRatio"], abs=tol)
     assert pa.return_cumulative(ra) == pytest.approx(bench_data["Return.cumulative"], abs=tol)
     assert pa.kappa(ra, MAR=rf.mean(), l=2) == pytest.approx(bench_data["Kappa"], abs=tol)
     assert pa.annualized_excess_return(ra, rb) == pytest.approx(bench_data["AnnualizedExcessReturn"], abs=tol)

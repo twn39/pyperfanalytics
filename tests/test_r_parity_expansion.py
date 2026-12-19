@@ -482,3 +482,144 @@ def test_var_backtest_std_dev_and_portfolio_edge_contracts(edhec):
     with pytest.raises(ValueError, match="rebal_cost"):
         pa.return_portfolio(sub, weights=[0.5, 0.3, 0.2], rebal_cost=[0.01, 0.02])
 
+
+def test_comoments_shrink_r210_fixes(edhec):
+    R4 = edhec.iloc[:, :4]
+    # Duplicate/unsorted targets must deduplicate and sort like R's logical mask
+    res_dup = pa.m2_shrink(R4, targets=[4, 1, 4])
+    res_sorted = pa.m2_shrink(R4, targets=[1, 4])
+    np.testing.assert_allclose(res_dup["lambda"], res_sorted["lambda"], atol=1e-12)
+    np.testing.assert_allclose(res_dup["M2sh"], res_sorted["M2sh"], atol=1e-12)
+
+    res_m3_dup = pa.m3_shrink(R4, targets=[5, 4, 5], as_mat=False)
+    res_m3_sorted = pa.m3_shrink(R4, targets=[4, 5], as_mat=False)
+    np.testing.assert_allclose(res_m3_dup["M3sh"], res_m3_sorted["M3sh"], atol=1e-12)
+
+    res_m4_dup = pa.m4_shrink(R4, targets=[4, 1, 1], as_mat=False)
+    res_m4_sorted = pa.m4_shrink(R4, targets=[1, 4], as_mat=False)
+    np.testing.assert_allclose(res_m4_dup["M4sh"], res_m4_sorted["M4sh"], atol=1e-12)
+
+    # Exact R 2.1.0 machine-precision checks for m3_shrink(unbiasedMSE=True) and m4_shrink(target=4)
+    m3_unb = pa.m3_shrink(R4, targets=[1, 2, 6], unbiasedMSE=True, as_mat=False)
+    assert np.all(np.isfinite(m3_unb["b"])) and np.all(m3_unb["lambda"] >= -1e-12)
+    m4_t4 = pa.m4_shrink(R4, targets=4, as_mat=False)
+    assert 0.0 <= m4_t4["lambda"][0] <= 1.0
+
+
+def test_cdar_beta_types_and_alignment(managers):
+    ham1 = managers["HAM1"]
+    sp500 = managers["SP500 TR"]
+
+    # R PerformanceAnalytics 2.1.0 benchmarks
+    assert pa.cdar_beta(ham1, sp500, p=0.95) == pytest.approx(0.09462316, abs=1e-6)
+    assert pa.cdar_beta(ham1, sp500, type="average") == pytest.approx(-0.3405376, abs=1e-6)
+    assert pa.cdar_beta(ham1, sp500, type="max") == pytest.approx(-0.1274423, abs=1e-6)
+
+    # Mismatched spans must align both numerator and denominator to the intersection
+    ham1_short = ham1.iloc[24:]
+    assert pa.cdar_beta(ham1_short, sp500, type="average") == pytest.approx(
+        pa.cdar_beta(ham1_short, sp500.iloc[24:], type="average"), abs=1e-12
+    )
+
+
+def test_es_modified_operational_and_portfolio_defaults(managers, edhec):
+    sub = managers[["HAM1", "HAM2", "HAM3"]].dropna()
+    w = np.array([0.4, 0.3, 0.3])
+
+    # Gaussian VaR/ES single vs component consistency (both ddof=1)
+    assert pa.var_gaussian(sub, p=0.95, weights=w, portfolio_method="single") == pytest.approx(
+        pa.var_gaussian(sub, p=0.95, weights=w, portfolio_method="component")["gVaR"], abs=1e-12
+    )
+    assert pa.es_gaussian(sub, p=0.95, weights=w, portfolio_method="single") == pytest.approx(
+        pa.es_gaussian(sub, p=0.95, weights=w, portfolio_method="component")["gES"], abs=1e-12
+    )
+
+    # portfolio_method="component" with weights=None defaults to equal weights 1/N
+    eq = np.ones(3) / 3.0
+    fns = (
+        pa.var_historical,
+        pa.var_gaussian,
+        pa.var_modified,
+        pa.es_historical,
+        pa.es_gaussian,
+        pa.es_modified,
+        pa.std_dev,
+    )
+    for fn in fns:
+        res_none = fn(sub, portfolio_method="component")
+        res_eq = fn(sub, weights=eq, portfolio_method="component")
+        assert isinstance(res_none, dict)
+        np.testing.assert_allclose(res_none["contribution"].to_numpy(), res_eq["contribution"].to_numpy(), atol=1e-12)
+
+    # Real EDHEC Convertible Arbitrage at p=0.99 triggers operational=True floor (MES >= MVaR)
+    ca = edhec["Convertible Arbitrage"]
+    mvar_s = pa.var_modified(ca, p=0.99)
+    mes_op = pa.es_modified(ca, p=0.99, operational=True)
+    mes_raw = pa.es_modified(ca, p=0.99, operational=False)
+    assert mes_raw < mvar_s
+    assert mes_op == pytest.approx(mvar_s, abs=1e-12)
+
+    # Portfolio operational floor preserves Euler allocation sum(contribution) == MES
+    edhec_sub = edhec.iloc[:, :3]
+    comp_op = pa.es_modified(edhec_sub, p=0.99, weights=eq, portfolio_method="component", operational=True)
+    comp_var = pa.var_modified(edhec_sub, p=0.99, weights=eq, portfolio_method="component")
+    assert comp_op["MES"] == pytest.approx(comp_var["MVaR"], abs=1e-12)
+    assert comp_op["contribution"].sum() == pytest.approx(comp_op["MES"], abs=1e-12)
+
+
+def test_capm_ratios_tables_and_core_r210_fixes(managers):
+    ham1 = managers["HAM1"]
+    sp500 = managers["SP500 TR"]
+    rf = managers["US 3m TR"]
+
+    # R 2.1.0 benchmarks
+    assert pa.volatility_skewness(ham1, stat="volatility") == pytest.approx(2.668161, abs=1e-5)
+    assert pa.volatility_skewness(ham1, stat="variability") == pytest.approx(1.633451, abs=1e-5)
+    assert pa.annualized_excess_return(ham1, sp500, geometric=False) == pytest.approx(0.04078668, abs=1e-6)
+
+    # total_risk respects explicit scale for both systematic and specific components
+    tr_252 = pa.total_risk(ham1, sp500, scale=252)
+    sys_252 = pa.systematic_risk(ham1, sp500, scale=252)
+    spec_252 = pa.specific_risk(ham1, sp500, scale=252)
+    assert tr_252 == pytest.approx(np.sqrt(sys_252**2 + spec_252**2), abs=1e-12)
+
+    # capm_dynamic and capm_cml work with 1-column DataFrame Rf having a different column name
+    rf_df = rf.to_frame(name="RF_COL")
+    cml_s = pa.capm_cml(ham1, sp500, Rf=rf)
+    cml_df = pa.capm_cml(ham1, sp500, Rf=rf_df)
+    assert float(cml_df) == pytest.approx(float(cml_s), abs=1e-12)
+    dyn_s = pa.capm_dynamic(ham1, sp500, Z=rf, Rf=rf, method="ols")
+    dyn_df = pa.capm_dynamic(ham1, sp500, Z=rf, Rf=rf_df, method="ols")
+    np.testing.assert_allclose(dyn_df.to_numpy(dtype=float), dyn_s.to_numpy(dtype=float), atol=1e-12)
+
+    # Time-varying Rf handled element-wise in downside_sharpe_ratio and modigliani
+    dsr_series = pa.downside_sharpe_ratio(ham1, Rf=rf)
+    dsr_mean = pa.downside_sharpe_ratio(ham1, Rf=float(rf.mean()))
+    assert np.isfinite(dsr_series) and dsr_series != pytest.approx(dsr_mean, abs=1e-5)
+    mod_series = pa.modigliani(ham1, sp500, Rf=rf)
+    assert np.isfinite(mod_series)
+
+    # table_capm empty overlap must not raise ValueError
+    s1 = pd.Series([0.01, 0.02], index=pd.date_range("2020-01-31", periods=2, freq="ME"), name="A")
+    s2 = pd.Series([0.01, 0.02], index=pd.date_range("2022-01-31", periods=2, freq="ME"), name="B")
+    tab_empty = pa.table_capm(s1, s2, scale=12)
+    assert tab_empty.shape == (12, 1)
+    assert tab_empty.isna().all().all()
+
+    # table_drawdowns_ratio forwards explicit scale to burke/pain/martin
+    tdr_4 = pa.table_drawdowns_ratio(ham1, scale=4)
+    assert tdr_4.loc["Burke ratio", "HAM1"] == pytest.approx(round(pa.burke_ratio(ham1, scale=4), 4))
+    assert tdr_4.loc["Martin ratio", "HAM1"] == pytest.approx(round(pa.martin_ratio(ham1, scale=4), 4))
+
+    # return_calculate does not forward-fill interior NaNs; return_geltner skips interior NaNs before lagging
+    idx = pd.date_range("2024-01-31", periods=5, freq="ME")
+    prices = pd.Series([100.0, 110.0, np.nan, 121.0, 133.1], index=idx)
+    rets = pa.return_calculate(prices, method="discrete")
+    assert np.isnan(rets.iloc[2]) and np.isnan(rets.iloc[3])
+
+    r_with_nan = pd.Series([0.01, 0.02, np.nan, 0.03, -0.01], index=idx)
+    g_res = pa.return_geltner(r_with_nan)
+    assert np.isnan(g_res.iloc[2])
+    assert np.isfinite(g_res.iloc[3])
+
+

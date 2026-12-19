@@ -14,25 +14,25 @@ from pyperfanalytics import (
 def test_skewness_kurtosis(managers_data):
     ham1 = managers_data["HAM1"].dropna()
 
-    # R Benchmarks for HAM1
+    # R 2.1.0 Benchmarks for HAM1 (centered Fisher G1/G2)
     # moment: -0.6588445
-    # fisher: 0.5695854 (raw)
+    # fisher: -0.6664417
     # sample: -0.6740873
 
     assert skewness(ham1, method="moment") == pytest.approx(-0.6588445, abs=1e-6)
-    assert skewness(ham1, method="fisher") == pytest.approx(0.5695854, abs=1e-6)
+    assert skewness(ham1, method="fisher") == pytest.approx(-0.6664417, abs=1e-6)
     assert skewness(ham1, method="sample") == pytest.approx(-0.6740873, abs=1e-6)
 
     # Kurtosis Benchmarks for HAM1
     # moment: 5.361589
     # excess: 2.361589
-    # fisher: 0.8846114 (raw)
+    # fisher: 2.500415
     # sample: 5.570361
     # sample_excess: 2.500415
 
     assert kurtosis(ham1, method="moment") == pytest.approx(5.361589, abs=1e-6)
     assert kurtosis(ham1, method="excess") == pytest.approx(2.361589, abs=1e-6)
-    assert kurtosis(ham1, method="fisher") == pytest.approx(0.8846114, abs=1e-6)
+    assert kurtosis(ham1, method="fisher") == pytest.approx(2.500415, abs=1e-6)
     assert kurtosis(ham1, method="sample") == pytest.approx(5.570361, abs=1e-6)
     assert kurtosis(ham1, method="sample_excess") == pytest.approx(2.500415, abs=1e-6)
 
