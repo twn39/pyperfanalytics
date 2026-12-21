@@ -5,8 +5,28 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from pyperfanalytics.capm import capm_beta_bear, capm_beta_bull
-from pyperfanalytics.core import _as_rf_series
+from pyperfanalytics.capm import (
+    capm_alpha,
+    capm_beta,
+    capm_beta_bear,
+    capm_beta_bull,
+    specific_risk,
+    systematic_risk,
+    total_risk,
+)
+from pyperfanalytics.core import (
+    _as_rf_series,
+    downside_deviation,
+    downside_potential,
+    gain_deviation,
+    loss_deviation,
+    mean_absolute_deviation,
+    return_annualized,
+    return_excess,
+    semi_deviation,
+    std_dev_annualized,
+    upside_potential,
+)
 from pyperfanalytics.drawdowns import (
     drawdowns,
     find_drawdowns,
@@ -17,40 +37,25 @@ from pyperfanalytics.returns import (
     active_premium,
     burke_ratio,
     calmar_ratio,
-    capm_alpha,
     down_capture,
-    downside_deviation,
-    downside_potential,
-    gain_deviation,
     information_ratio,
-    loss_deviation,
     martin_ratio,
-    mean_absolute_deviation,
     omega_ratio,
     omega_sharpe_ratio,
     pain_ratio,
     prob_sharpe_ratio,
-    return_annualized,
-    return_excess,
-    semi_deviation,
     sharpe_ratio,
     sortino_ratio,
-    std_dev_annualized,
     sterling_ratio,
     treynor_ratio,
     up_capture,
     up_down_ratios,
-    upside_potential,
     upside_potential_ratio,
 )
 from pyperfanalytics.risk import (
-    capm_beta,
     es_historical,
     es_modified,
     pain_index,
-    specific_risk,
-    systematic_risk,
-    total_risk,
     tracking_error,
     ulcer_index,
     var_historical,

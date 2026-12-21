@@ -1,0 +1,17 @@
+{
+  "exclude": [
+    "_build",
+    ".ruff_cache",
+    "data"
+  ],
+  "languages": [
+    "python"
+  ],
+  "output": ".codegraph",
+  "exclude_tests_from_clustering": true,
+  "component_naming": "hybrid",
+  "min_internal_resolve_rate": 1.0,
+  "max_internal_unresolved_edges": 0,
+  "strict": true,
+  "report_language": "zh"
+}

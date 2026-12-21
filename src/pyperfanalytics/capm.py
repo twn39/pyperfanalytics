@@ -226,7 +226,7 @@ def specific_risk(
     res_df = pd.DataFrame(results, index=rb_cols, columns=ra_cols)
 
     if len(ra_cols) == 1 and len(rb_cols) == 1:
-        return res_df.iloc[0, 0]
+        return float(res_df.iloc[0, 0])
     elif len(rb_cols) == 1:
         return res_df.iloc[0]
     else:
@@ -307,7 +307,7 @@ def total_risk(
     res_df = pd.DataFrame(results, index=rb_cols, columns=ra_cols)
 
     if len(ra_cols) == 1 and len(rb_cols) == 1:
-        return res_df.iloc[0, 0]
+        return float(res_df.iloc[0, 0])
     elif len(rb_cols) == 1:
         return res_df.iloc[0]
     else:
@@ -549,7 +549,7 @@ def capm_alpha(
     res_df = pd.DataFrame(results, index=rb_cols, columns=ra_cols)
 
     if len(ra_cols) == 1 and len(rb_cols) == 1:
-        return res_df.iloc[0, 0]
+        return float(res_df.iloc[0, 0])
     elif len(rb_cols) == 1:
         return res_df.iloc[0]
     else:
@@ -630,7 +630,7 @@ def jensen_alpha(
     res_df = pd.DataFrame(results, index=rb_cols, columns=ra_cols)
 
     if len(ra_cols) == 1 and len(rb_cols) == 1:
-        return res_df.iloc[0, 0]
+        return float(res_df.iloc[0, 0])
     elif len(rb_cols) == 1:
         return res_df.iloc[0]
     else:
@@ -1081,7 +1081,7 @@ def capm_cml(
     res_df = pd.DataFrame(results, index=rb_cols, columns=ra_cols)
 
     if len(ra_cols) == 1 and len(rb_cols) == 1:
-        return res_df.iloc[0, 0]
+        return float(res_df.iloc[0, 0])
     elif len(rb_cols) == 1:
         return res_df.iloc[0]
     else:
@@ -1197,7 +1197,7 @@ def capm_epsilon(
     res_df = pd.DataFrame(results, index=rb_cols, columns=ra_cols)
 
     if len(ra_cols) == 1 and len(rb_cols) == 1:
-        return res_df.iloc[0, 0]
+        return float(res_df.iloc[0, 0])
     elif len(rb_cols) == 1:
         return res_df.iloc[0]
     else:

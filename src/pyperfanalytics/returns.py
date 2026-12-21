@@ -292,7 +292,7 @@ def active_premium(
     res_df = pd.DataFrame(results, index=rb_cols, columns=ra_cols)
 
     if len(ra_cols) == 1 and len(rb_cols) == 1:
-        return res_df.iloc[0, 0]
+        return float(res_df.iloc[0, 0])
     elif len(rb_cols) == 1:
         return res_df.iloc[0]
     else:
@@ -530,7 +530,7 @@ def up_down_ratios(
     res_df = pd.DataFrame(results, index=rb_cols, columns=ra_cols)
 
     if len(ra_cols) == 1 and len(rb_cols) == 1:
-        return res_df.iloc[0, 0]
+        return float(res_df.iloc[0, 0])
     elif len(rb_cols) == 1:
         return res_df.iloc[0]
     else:
@@ -1041,7 +1041,7 @@ def modigliani(
     res_df = pd.DataFrame(results, index=rb_cols, columns=ra_cols)
 
     if len(rb_cols) == 1 and len(ra_cols) == 1:
-        return res_df.iloc[0, 0]
+        return float(res_df.iloc[0, 0])
     elif len(rb_cols) == 1:
         return res_df.iloc[0, :]
     elif len(ra_cols) == 1:

@@ -652,7 +652,7 @@ def tracking_error(
 
     # Matching R's output format style
     if len(ra_cols) == 1 and len(rb_cols) == 1:
-        return res_df.iloc[0, 0]
+        return float(res_df.iloc[0, 0])
     elif len(rb_cols) == 1:
         return res_df.iloc[0]
     else:

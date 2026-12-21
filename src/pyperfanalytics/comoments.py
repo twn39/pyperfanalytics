@@ -832,200 +832,159 @@ def _calc_VM4(Xc, Xc2, M11, M21, M22, M31, M32, M41, M42, T_obs, N_assets):
     T_obs = float(T_obs)
     P = N_assets
 
-    for ii in range(P):
-        for jj in range(ii, P):
-            for kk in range(jj, P):
-                for ll in range(kk, P):
-                    if ii == jj == kk == ll:
-                        S8 = np.sum(Xc2[:, ii] ** 4)
-                        temp = (
-                            S8 / T_obs
-                            - M31[ii, ii] ** 2
-                            - 8.0 * M32[ii, ii] * M21[ii, ii]
-                            + 16.0 * M11[ii, ii] * M21[ii, ii] ** 2
-                        ) / T_obs
-                        vm4_0 += temp
-                        vm4_1 += temp / P
-                        vm4_2 += temp
-                    elif ii == jj == kk:
-                        S62 = np.sum(Xc2[:, ii] ** 3 * Xc2[:, ll])
-                        val = (
-                            S62 / T_obs
-                            - M31[ii, ll] ** 2
-                            - 6.0 * M41[ii, ll] * M21[ii, ll]
-                            - 2.0 * M32[ii, ll] * M21[ii, ii]
-                            + 6.0 * M11[ii, ll] * M21[ii, ll] * M21[ii, ii]
-                            + 6.0 * M11[ii, ii] * M21[ii, ll] ** 2
-                            + M21[ii, ii] ** 2 * M11[ll, ll]
-                            + 3.0 * M21[ii, ll] ** 2 * M11[ii, ii]
-                        ) / T_obs
-                        vm4_0 += 4.0 * val
-                    elif ii == jj and kk == ll:
-                        S44 = np.sum(Xc2[:, ii] ** 2 * Xc2[:, kk] ** 2)
-                        val = (
-                            S44 / T_obs
-                            - M22[ii, kk] ** 2
-                            - 4.0 * M32[ii, kk] * M21[kk, ii]
-                            - 4.0 * M32[kk, ii] * M21[ii, kk]
-                            + 8.0 * M11[ii, kk] * M21[kk, ii] * M21[ii, kk]
-                            + 4.0 * M21[ii, kk] ** 2 * M11[kk, kk]
-                            + 4.0 * M21[kk, ii] ** 2 * M11[ii, ii]
-                        ) / T_obs
-                        vm4_0 += 6.0 * val
+    # Partition (4)
+    for a in range(P):
+        S8 = np.sum(Xc2[:, a] ** 4)
+        temp = (
+            S8 / T_obs
+            - M31[a, a] ** 2
+            - 8.0 * M32[a, a] * M21[a, a]
+            + 16.0 * M11[a, a] * M21[a, a] ** 2
+        ) / T_obs
+        vm4_0 += temp
+        vm4_1 += temp / P
+        vm4_2 += temp
 
-                        # cov with T (equal marginals)
-                        temp_cov = 0.0
-                        for mm in range(P):
-                            S222 = np.sum(Xc2[:, ii] * Xc2[:, kk] * Xc2[:, mm])
-                            temp_cov += (
-                                2.0
-                                * M11[mm, mm]
-                                * (
-                                    S222 / T_obs
-                                    - M11[mm, mm] * M22[ii, kk]
-                                    - 2.0 * M21[mm, ii] * M21[kk, ii]
-                                    - 2.0 * M21[mm, kk] * M21[ii, kk]
-                                )
-                                / T_obs
-                            )
-                        vm4_1 += 6.0 * temp_cov / P
+    # Partition (3, 1)
+    for a in range(P):
+        for b in range(P):
+            if b == a:
+                continue
+            S62 = np.sum(Xc2[:, a] ** 3 * Xc2[:, b])
+            val = (
+                S62 / T_obs
+                - M31[a, b] ** 2
+                - 6.0 * M41[a, b] * M21[a, b]
+                - 2.0 * M32[a, b] * M21[a, a]
+                + 6.0 * M11[a, b] * M21[a, b] * M21[a, a]
+                + 6.0 * M11[a, a] * M21[a, b] ** 2
+                + M21[a, a] ** 2 * M11[b, b]
+                + 3.0 * M21[a, b] ** 2 * M11[a, a]
+            ) / T_obs
+            vm4_0 += 4.0 * val
 
-                        # cov with T (unequal marginals)
-                        temp_ii = (
-                            M42[ii, kk]
-                            - M11[ii, ii] * M22[ii, kk]
-                            - 2.0 * M21[ii, ii] * M21[kk, ii]
-                            - 2.0 * M21[ii, kk] ** 2
-                        )
-                        temp_kk = (
-                            M42[kk, ii]
-                            - M11[kk, kk] * M22[kk, ii]
-                            - 2.0 * M21[kk, kk] * M21[ii, kk]
-                            - 2.0 * M21[kk, ii] ** 2
-                        )
-                        vm4_2 += 6.0 * (M11[kk, kk] * temp_ii + M11[ii, ii] * temp_kk) / T_obs
-                    elif ii == jj:
-                        S422 = np.sum(Xc2[:, ii] ** 2 * Xc2[:, kk] * Xc2[:, ll])
-                        S311 = np.sum(Xc2[:, ii] * Xc[:, ii] * Xc[:, kk] * Xc[:, ll])
-                        S221 = np.sum(Xc2[:, ii] * Xc2[:, kk] * Xc[:, ll])
-                        S212 = np.sum(Xc2[:, ii] * Xc[:, kk] * Xc2[:, ll])
-                        m211 = np.mean(Xc2[:, ii] * Xc[:, kk] * Xc[:, ll])
-                        m111 = np.mean(Xc[:, ii] * Xc[:, kk] * Xc[:, ll])
-
-                        val = (
-                            S422 / T_obs
-                            - m211**2
-                            - 4.0 * S311 / T_obs * m111
-                            - 2.0 * S221 / T_obs * M21[ii, ll]
-                            - 2.0 * S212 / T_obs * M21[ii, kk]
-                            + 4.0 * M11[ii, ll] * M21[ii, kk] * m111
-                            + 4.0 * M11[ii, kk] * m111 * M21[ii, ll]
-                            + 2.0 * M11[kk, ll] * M21[ii, ll] * M21[ii, kk]
-                            + 4.0 * M11[ii, ii] * m111**2
-                            + M21[ii, kk] ** 2 * M11[ll, ll]
-                            + M21[ii, ll] ** 2 * M11[kk, kk]
-                        ) / T_obs
-                        vm4_0 += 12.0 * val
-                    elif jj == kk == ll:
-                        S62 = np.sum(Xc2[:, jj] ** 3 * Xc2[:, ii])
-                        val = (
-                            S62 / T_obs
-                            - M31[jj, ii] ** 2
-                            - 6.0 * M41[jj, ii] * M21[jj, ii]
-                            - 2.0 * M32[jj, ii] * M21[jj, jj]
-                            + 6.0 * M11[jj, ii] * M21[jj, ii] * M21[jj, jj]
-                            + 6.0 * M11[jj, jj] * M21[jj, ii] ** 2
-                            + M21[jj, jj] ** 2 * M11[ii, ii]
-                            + 3.0 * M21[jj, ii] ** 2 * M11[jj, jj]
-                        ) / T_obs
-                        vm4_0 += 4.0 * val
-                    elif jj == kk:
-                        S422 = np.sum(Xc2[:, jj] ** 2 * Xc2[:, ii] * Xc2[:, ll])
-                        S311 = np.sum(Xc2[:, jj] * Xc[:, jj] * Xc[:, ii] * Xc[:, ll])
-                        S221 = np.sum(Xc2[:, jj] * Xc2[:, ii] * Xc[:, ll])
-                        S212 = np.sum(Xc2[:, jj] * Xc[:, ii] * Xc2[:, ll])
-                        m211 = np.mean(Xc2[:, jj] * Xc[:, ii] * Xc[:, ll])
-                        m111 = np.mean(Xc[:, jj] * Xc[:, ii] * Xc[:, ll])
-
-                        val = (
-                            S422 / T_obs
-                            - m211**2
-                            - 4.0 * S311 / T_obs * m111
-                            - 2.0 * S221 / T_obs * M21[jj, ll]
-                            - 2.0 * S212 / T_obs * M21[jj, ii]
-                            + 4.0 * M11[jj, ll] * M21[jj, ii] * m111
-                            + 4.0 * M11[jj, ii] * m111 * M21[jj, ll]
-                            + 2.0 * M11[ii, ll] * M21[jj, ll] * M21[jj, ii]
-                            + 4.0 * M11[jj, jj] * m111**2
-                            + M21[jj, ii] ** 2 * M11[ll, ll]
-                            + M21[jj, ll] ** 2 * M11[ii, ii]
-                        ) / T_obs
-                        vm4_0 += 12.0 * val
-                    elif kk == ll:
-                        S422 = np.sum(Xc2[:, kk] ** 2 * Xc2[:, ii] * Xc2[:, jj])
-                        S311 = np.sum(Xc2[:, kk] * Xc[:, kk] * Xc[:, ii] * Xc[:, jj])
-                        S221 = np.sum(Xc2[:, kk] * Xc2[:, ii] * Xc[:, jj])
-                        S212 = np.sum(Xc2[:, kk] * Xc[:, ii] * Xc2[:, jj])
-                        m211 = np.mean(Xc2[:, kk] * Xc[:, ii] * Xc[:, jj])
-                        m111 = np.mean(Xc[:, kk] * Xc[:, ii] * Xc[:, jj])
-
-                        val = (
-                            S422 / T_obs
-                            - m211**2
-                            - 4.0 * S311 / T_obs * m111
-                            - 2.0 * S221 / T_obs * M21[kk, jj]
-                            - 2.0 * S212 / T_obs * M21[kk, ii]
-                            + 4.0 * M11[kk, jj] * M21[kk, ii] * m111
-                            + 4.0 * M11[kk, ii] * m111 * M21[kk, jj]
-                            + 2.0 * M11[ii, jj] * M21[kk, jj] * M21[kk, ii]
-                            + 4.0 * M11[kk, kk] * m111**2
-                            + M21[kk, ii] ** 2 * M11[jj, jj]
-                            + M21[kk, jj] ** 2 * M11[ii, ii]
-                        ) / T_obs
-                        vm4_0 += 12.0 * val
-                    else:
-                        S2222 = np.sum(Xc2[:, ii] * Xc2[:, jj] * Xc2[:, kk] * Xc2[:, ll])
-                        S2111 = np.sum(Xc2[:, ii] * Xc[:, jj] * Xc[:, kk] * Xc[:, ll])
-                        S1211 = np.sum(Xc[:, ii] * Xc2[:, jj] * Xc[:, kk] * Xc[:, ll])
-                        S1121 = np.sum(Xc[:, ii] * Xc[:, jj] * Xc2[:, kk] * Xc[:, ll])
-                        S1112 = np.sum(Xc[:, ii] * Xc[:, jj] * Xc[:, kk] * Xc2[:, ll])
-                        m1111 = np.mean(Xc[:, ii] * Xc[:, jj] * Xc[:, kk] * Xc[:, ll])
-                        m0111 = np.mean(Xc[:, jj] * Xc[:, kk] * Xc[:, ll])
-                        m1011 = np.mean(Xc[:, ii] * Xc[:, kk] * Xc[:, ll])
-                        m1101 = np.mean(Xc[:, ii] * Xc[:, jj] * Xc[:, ll])
-                        m1110 = np.mean(Xc[:, ii] * Xc[:, jj] * Xc[:, kk])
-
-                        val = (
-                            S2222 / T_obs
-                            - m1111**2
-                            - 2.0 * S2111 / T_obs * m0111
-                            - 2.0 * S1211 / T_obs * m1011
-                            - 2.0 * S1121 / T_obs * m1101
-                            - 2.0 * S1112 / T_obs * m1110
-                            + 2.0 * M11[ll, ii] * m1110 * m0111
-                            + 2.0 * M11[ll, jj] * m1011 * m1110
-                            + 2.0 * M11[ll, kk] * m1101 * m1110
-                            + 2.0 * M11[kk, ii] * m0111 * m1101
-                            + 2.0 * M11[kk, jj] * m1011 * m1101
-                            + 2.0 * M11[jj, ii] * m0111 * m1011
-                            + m1110**2 * M11[ll, ll]
-                            + m1101**2 * M11[kk, kk]
-                            + m1011**2 * M11[jj, jj]
-                            + m0111**2 * M11[ii, ii]
-                        ) / T_obs
-                        vm4_0 += 24.0 * val
-
-    for ii in range(P):
-        for jj in range(ii + 1, P):
-            S44 = np.sum(Xc2[:, ii] ** 2 * Xc2[:, jj] ** 2)
+    # Partition (2, 2)
+    for a in range(P):
+        for b in range(a + 1, P):
+            S44 = np.sum(Xc2[:, a] ** 2 * Xc2[:, b] ** 2)
             val = (
                 S44 / T_obs
-                - M22[ii, ii] * M22[jj, jj]
-                - 4.0 * M41[ii, jj] * M21[jj, jj]
-                - 4.0 * M41[jj, ii] * M21[ii, ii]
-                + 16.0 * M21[ii, ii] * M21[jj, jj] * M11[ii, jj]
+                - M22[a, b] ** 2
+                - 4.0 * M32[a, b] * M21[b, a]
+                - 4.0 * M32[b, a] * M21[a, b]
+                + 8.0 * M11[a, b] * M21[b, a] * M21[a, b]
+                + 4.0 * M21[a, b] ** 2 * M11[b, b]
+                + 4.0 * M21[b, a] ** 2 * M11[a, a]
+            ) / T_obs
+            vm4_0 += 6.0 * val
+
+            # cov with T (equal marginals)
+            temp_cov = 0.0
+            for mm in range(P):
+                S222 = np.sum(Xc2[:, a] * Xc2[:, b] * Xc2[:, mm])
+                temp_cov += (
+                    2.0
+                    * M11[mm, mm]
+                    * (
+                        S222 / T_obs
+                        - M11[mm, mm] * M22[a, b]
+                        - 2.0 * M21[mm, a] * M21[b, a]
+                        - 2.0 * M21[mm, b] * M21[a, b]
+                    )
+                    / T_obs
+                )
+            vm4_1 += 6.0 * temp_cov / P
+
+            # cross-marginal covariance contribution to T (equal marginals)
+            val_diag = (
+                S44 / T_obs
+                - M22[a, a] * M22[b, b]
+                - 4.0 * M41[a, b] * M21[b, b]
+                - 4.0 * M41[b, a] * M21[a, a]
+                + 16.0 * M21[a, a] * M21[b, b] * M11[a, b]
             ) / (T_obs * P)
-            vm4_1 += 2.0 * val
+            vm4_1 += 2.0 * val_diag
+
+            # cov with T (unequal marginals)
+            temp_a = (
+                M42[a, b]
+                - M11[a, a] * M22[a, b]
+                - 2.0 * M21[a, a] * M21[b, a]
+                - 2.0 * M21[a, b] ** 2
+            )
+            temp_b = (
+                M42[b, a]
+                - M11[b, b] * M22[b, a]
+                - 2.0 * M21[b, b] * M21[a, b]
+                - 2.0 * M21[b, a] ** 2
+            )
+            vm4_2 += 6.0 * (M11[b, b] * temp_a + M11[a, a] * temp_b) / T_obs
+
+    # Partition (2, 1, 1)
+    for a in range(P):
+        for b in range(P):
+            if b == a:
+                continue
+            for c in range(b + 1, P):
+                if c == a:
+                    continue
+                S422 = np.sum(Xc2[:, a] ** 2 * Xc2[:, b] * Xc2[:, c])
+                S311 = np.sum(Xc2[:, a] * Xc[:, a] * Xc[:, b] * Xc[:, c])
+                S221 = np.sum(Xc2[:, a] * Xc2[:, b] * Xc[:, c])
+                S212 = np.sum(Xc2[:, a] * Xc[:, b] * Xc2[:, c])
+                m211 = np.mean(Xc2[:, a] * Xc[:, b] * Xc[:, c])
+                m111 = np.mean(Xc[:, a] * Xc[:, b] * Xc[:, c])
+
+                val = (
+                    S422 / T_obs
+                    - m211**2
+                    - 4.0 * S311 / T_obs * m111
+                    - 2.0 * S221 / T_obs * M21[a, c]
+                    - 2.0 * S212 / T_obs * M21[a, b]
+                    + 4.0 * M11[a, c] * M21[a, b] * m111
+                    + 4.0 * M11[a, b] * m111 * M21[a, c]
+                    + 2.0 * M11[b, c] * M21[a, c] * M21[a, b]
+                    + 4.0 * M11[a, a] * m111**2
+                    + M21[a, b] ** 2 * M11[c, c]
+                    + M21[a, c] ** 2 * M11[b, b]
+                ) / T_obs
+                vm4_0 += 12.0 * val
+
+    # Partition (1, 1, 1, 1)
+    for a in range(P):
+        for b in range(a + 1, P):
+            for c in range(b + 1, P):
+                for d in range(c + 1, P):
+                    S2222 = np.sum(Xc2[:, a] * Xc2[:, b] * Xc2[:, c] * Xc2[:, d])
+                    S2111 = np.sum(Xc2[:, a] * Xc[:, b] * Xc[:, c] * Xc[:, d])
+                    S1211 = np.sum(Xc[:, a] * Xc2[:, b] * Xc[:, c] * Xc[:, d])
+                    S1121 = np.sum(Xc[:, a] * Xc[:, b] * Xc2[:, c] * Xc[:, d])
+                    S1112 = np.sum(Xc[:, a] * Xc[:, b] * Xc[:, c] * Xc2[:, d])
+                    m1111 = np.mean(Xc[:, a] * Xc[:, b] * Xc[:, c] * Xc[:, d])
+                    m0111 = np.mean(Xc[:, b] * Xc[:, c] * Xc[:, d])
+                    m1011 = np.mean(Xc[:, a] * Xc[:, c] * Xc[:, d])
+                    m1101 = np.mean(Xc[:, a] * Xc[:, b] * Xc[:, d])
+                    m1110 = np.mean(Xc[:, a] * Xc[:, b] * Xc[:, c])
+
+                    val = (
+                        S2222 / T_obs
+                        - m1111**2
+                        - 2.0 * S2111 / T_obs * m0111
+                        - 2.0 * S1211 / T_obs * m1011
+                        - 2.0 * S1121 / T_obs * m1101
+                        - 2.0 * S1112 / T_obs * m1110
+                        + 2.0 * M11[d, a] * m1110 * m0111
+                        + 2.0 * M11[d, b] * m1011 * m1110
+                        + 2.0 * M11[d, c] * m1101 * m1110
+                        + 2.0 * M11[c, a] * m0111 * m1101
+                        + 2.0 * M11[c, b] * m1011 * m1101
+                        + 2.0 * M11[b, a] * m0111 * m1011
+                        + m1110**2 * M11[d, d]
+                        + m1101**2 * M11[c, c]
+                        + m1011**2 * M11[b, b]
+                        + m0111**2 * M11[a, a]
+                    ) / T_obs
+                    vm4_0 += 24.0 * val
 
     return np.array([vm4_0, vm4_1, vm4_2])
 
@@ -1046,517 +1005,320 @@ def _calc_CM4_1F(Xc, Xc2, fc, fvar, fskew, fkurt, M11, M21, M22, M31, T_obs, N_a
     X1f4 = np.mean(Xc * (fc**4), axis=0)
 
     X11f1 = (Xc.T @ (Xc * fc)) / T_obs
+    fc0 = fc[:, 0]
+    fc0_2 = fc0**2
+    fc0_4 = fc0_2**2
 
     cm4_sum = 0.0
 
-    for ii in range(P):
-        for jj in range(ii, P):
-            for kk in range(jj, P):
-                for ll in range(kk, P):
-                    mult = 1.0
-                    if ii == jj == kk == ll:
-                        S8 = np.sum(Xc2[:, ii] ** 4)
-                        S5 = np.sum(Xc2[:, ii] ** 2 * Xc[:, ii])
-                        val = (
-                            S8 / T_obs
-                            - M31[ii, ii] ** 2
-                            - 8.0 * S5 / T_obs * M21[ii, ii]
-                            + 16.0 * M11[ii, ii] * M21[ii, ii] ** 2
-                        ) / T_obs
-                        cm4_sum += val
-                        continue
-                    elif ii == jj == kk:
-                        mult = 4.0
-                        S411 = np.mean(Xc2[:, ii] ** 2 * Xc[:, ll] * fc[:, 0])
-                        S321 = np.mean(Xc[:, ii] ** 3 * Xc2[:, ll] * fc[:, 0])
-                        S51 = np.mean(Xc[:, ii] ** 5 * Xc[:, ll])
-                        S312 = np.mean(Xc[:, ii] ** 3 * Xc[:, ll] * fc[:, 0] ** 2)
-                        S314 = np.mean(Xc[:, ii] ** 3 * Xc[:, ll] * fc[:, 0] ** 4)
-                        S311 = np.mean(Xc[:, ii] ** 3 * Xc[:, ll] * fc[:, 0])
+    # Partition (4)
+    for a in range(P):
+        S8 = np.sum(Xc2[:, a] ** 4)
+        S5 = np.sum(Xc2[:, a] ** 2 * Xc[:, a])
+        val = (
+            S8 / T_obs
+            - M31[a, a] ** 2
+            - 8.0 * S5 / T_obs * M21[a, a]
+            + 16.0 * M11[a, a] * M21[a, a] ** 2
+        ) / T_obs
+        cm4_sum += val
 
-                        temp_i0 = (
-                            S411
-                            - M31[ll, ii] * covXf[ii]
-                            - 3.0 * M21[ll, ii] * X11f1[ii, ii]
-                            - M21[ii, ii] * X11f1[ll, ii]
-                        )
-                        temp_l0 = (
-                            S321
-                            - M31[ll, ii] * covXf[ll]
-                            - 3.0 * M21[ll, ii] * X11f1[ll, ii]
-                            - M21[ii, ii] * X11f1[ll, ll]
-                        )
-                        temp_ii = S51 - M31[ll, ii] * M11[ii, ii] - 4.0 * M21[ll, ii] * M21[ii, ii]
-                        temp_var = S312 - M31[ll, ii] * fvar - 3.0 * M21[ll, ii] * X1f2[ii] - M21[ii, ii] * X1f2[ll]
-                        temp_kurt = (
-                            S314
-                            - M31[ll, ii] * fkurt
-                            - 3.0 * M21[ll, ii] * X1f4[ii]
-                            - M21[ii, ii] * X1f4[ll]
-                            - 4.0 * S311 * fskew
-                            + 4.0 * fskew * (3.0 * M21[ll, ii] * covXf[ii] + M21[ii, ii] * covXf[ll])
-                        )
+    # Partition (3, 1)
+    for a in range(P):
+        for b in range(P):
+            if b == a:
+                continue
+            xa3_xb = Xc[:, a] ** 3 * Xc[:, b]
+            S411 = np.mean(Xc2[:, a] ** 2 * Xc[:, b] * fc0)
+            S321 = np.mean(Xc[:, a] ** 3 * Xc2[:, b] * fc0)
+            S51 = np.mean(Xc[:, a] ** 5 * Xc[:, b])
+            S312 = np.mean(xa3_xb * fc0_2)
+            S314 = np.mean(xa3_xb * fc0_4)
+            S311 = np.mean(xa3_xb * fc0)
 
-                        val = (
-                            (
-                                3.0 * covXf[ii] ** 2 * covXf[ll] * fkurt / fvar4
-                                - 9.0 * covXf[ii] ** 2 * covXf[ll] / fvar2
-                                + 3.0 * covXf[ll] * M11[ii, ii] / fvar
-                            )
-                            * temp_i0
-                            + (
-                                covXf[ii] ** 3 * fkurt / fvar4
-                                + 3.0 * covXf[ii] * (M11[ii, ii] - covXf[ii] ** 2 / fvar) / fvar
-                            )
-                            * temp_l0
-                            + 3.0 * covXf[ii] * covXf[ll] / fvar * temp_ii
-                            + (
-                                -4.0 * covXf[ii] ** 3 * covXf[ll] * fkurt / fvar5
-                                - 3.0 * covXf[ii] * covXf[ll] * M11[ii, ii] / fvar2
-                                + 6.0 * covXf[ii] ** 3 * covXf[ll] / fvar3
-                            )
-                            * temp_var
-                            + covXf[ii] ** 3 * covXf[ll] * temp_kurt / fvar4
-                        ) / T_obs
-                    elif ii == jj and kk == ll:
-                        mult = 6.0
-                        S321 = np.mean(Xc[:, ii] ** 3 * Xc2[:, kk] * fc[:, 0])
-                        S231 = np.mean(Xc2[:, ii] * Xc[:, kk] ** 3 * fc[:, 0])
-                        S420 = np.mean(Xc2[:, ii] ** 2 * Xc2[:, kk])
-                        S240 = np.mean(Xc2[:, ii] * Xc2[:, kk] ** 2)
-                        S222 = np.mean(Xc2[:, ii] * Xc2[:, kk] * fc[:, 0] ** 2)
-                        S224 = np.mean(Xc2[:, ii] * Xc2[:, kk] * fc[:, 0] ** 4)
-                        S221 = np.mean(Xc2[:, ii] * Xc2[:, kk] * fc[:, 0])
+            temp_a0 = (
+                S411
+                - M31[b, a] * covXf[a]
+                - 3.0 * M21[b, a] * X11f1[a, a]
+                - M21[a, a] * X11f1[b, a]
+            )
+            temp_b0 = (
+                S321
+                - M31[b, a] * covXf[b]
+                - 3.0 * M21[b, a] * X11f1[b, a]
+                - M21[a, a] * X11f1[b, b]
+            )
+            temp_aa = S51 - M31[b, a] * M11[a, a] - 4.0 * M21[b, a] * M21[a, a]
+            temp_var = S312 - M31[b, a] * fvar - 3.0 * M21[b, a] * X1f2[a] - M21[a, a] * X1f2[b]
+            temp_kurt = (
+                S314
+                - M31[b, a] * fkurt
+                - 3.0 * M21[b, a] * X1f4[a]
+                - M21[a, a] * X1f4[b]
+                - 4.0 * S311 * fskew
+                + 4.0 * fskew * (3.0 * M21[b, a] * covXf[a] + M21[a, a] * covXf[b])
+            )
 
-                        temp_i0 = (
-                            S321
-                            - M22[kk, ii] * covXf[ii]
-                            - 2.0 * M21[ii, kk] * X11f1[ii, ii]
-                            - 2.0 * M21[kk, ii] * X11f1[kk, ii]
-                        )
-                        temp_k0 = (
-                            S231
-                            - M22[ii, kk] * covXf[kk]
-                            - 2.0 * M21[kk, ii] * X11f1[kk, kk]
-                            - 2.0 * M21[ii, kk] * X11f1[ii, kk]
-                        )
-                        temp_ii = (
-                            S420
-                            - M22[kk, ii] * M11[ii, ii]
-                            - 2.0 * M21[ii, kk] * M21[ii, ii]
-                            - 2.0 * M21[kk, ii] * M21[kk, ii]
-                        )
-                        temp_kk = (
-                            S240
-                            - M22[ii, kk] * M11[kk, kk]
-                            - 2.0 * M21[kk, ii] * M21[kk, kk]
-                            - 2.0 * M21[ii, kk] * M21[ii, kk]
-                        )
-                        temp_var = (
-                            S222 - M22[kk, ii] * fvar - 2.0 * M21[ii, kk] * X1f2[ii] - 2.0 * M21[kk, ii] * X1f2[kk]
-                        )
-                        temp_kurt = (
-                            S224
-                            - M22[kk, ii] * fkurt
-                            - 2.0 * M21[ii, kk] * X1f4[ii]
-                            - 2.0 * M21[kk, ii] * X1f4[kk]
-                            - 4.0 * S221 * fskew
-                            + 8.0 * fskew * (M21[ii, kk] * covXf[ii] + M21[kk, ii] * covXf[kk])
-                        )
+            val = (
+                (
+                    3.0 * covXf[a] ** 2 * covXf[b] * fkurt / fvar4
+                    - 9.0 * covXf[a] ** 2 * covXf[b] / fvar2
+                    + 3.0 * covXf[b] * M11[a, a] / fvar
+                )
+                * temp_a0
+                + (
+                    covXf[a] ** 3 * fkurt / fvar4
+                    + 3.0 * covXf[a] * (M11[a, a] - covXf[a] ** 2 / fvar) / fvar
+                )
+                * temp_b0
+                + 3.0 * covXf[a] * covXf[b] / fvar * temp_aa
+                + (
+                    -4.0 * covXf[a] ** 3 * covXf[b] * fkurt / fvar5
+                    - 3.0 * covXf[a] * covXf[b] * M11[a, a] / fvar2
+                    + 6.0 * covXf[a] ** 3 * covXf[b] / fvar3
+                )
+                * temp_var
+                + covXf[a] ** 3 * covXf[b] * temp_kurt / fvar4
+            ) / T_obs
+            cm4_sum += 4.0 * val
 
-                        val = (
-                            (
-                                2.0 * covXf[ii] * covXf[kk] ** 2 * fkurt / fvar4
-                                - 2.0 * covXf[ii] * covXf[kk] ** 2 / fvar2
-                            )
-                            * temp_i0
-                            + (
-                                2.0 * covXf[ii] ** 2 * covXf[kk] * fkurt / fvar4
-                                - 2.0 * covXf[ii] ** 2 * covXf[kk] / fvar2
-                            )
-                            * temp_k0
-                            + M11[kk, kk] * temp_ii
-                            + M11[ii, ii] * temp_kk
-                            + (
-                                -4.0 * covXf[ii] ** 2 * covXf[kk] ** 2 * fkurt / fvar5
-                                + 2.0 * covXf[ii] ** 2 * covXf[kk] ** 2 / fvar3
-                            )
-                            * temp_var
-                            + covXf[ii] ** 2 * covXf[kk] ** 2 * temp_kurt / fvar4
-                        ) / T_obs
-                    elif ii == jj:
-                        mult = 12.0
-                        S3111 = np.mean(Xc[:, ii] ** 3 * Xc[:, kk] * Xc[:, ll] * fc[:, 0])
-                        S2211 = np.mean(Xc2[:, ii] * Xc2[:, kk] * Xc[:, ll] * fc[:, 0])
-                        S2121 = np.mean(Xc2[:, ii] * Xc[:, kk] * Xc2[:, ll] * fc[:, 0])
-                        S4110 = np.mean(Xc2[:, ii] ** 2 * Xc[:, kk] * Xc[:, ll])
-                        S2112 = np.mean(Xc2[:, ii] * Xc[:, kk] * Xc[:, ll] * fc[:, 0] ** 2)
-                        S2114 = np.mean(Xc2[:, ii] * Xc[:, kk] * Xc[:, ll] * fc[:, 0] ** 4)
-                        S2111 = np.mean(Xc2[:, ii] * Xc[:, kk] * Xc[:, ll] * fc[:, 0])
-                        m2110 = np.mean(Xc2[:, ii] * Xc[:, kk] * Xc[:, ll])
-                        m1110 = np.mean(Xc[:, ii] * Xc[:, kk] * Xc[:, ll])
+    # Partition (2, 2)
+    for a in range(P):
+        for b in range(a + 1, P):
+            xa2_xb2 = Xc2[:, a] * Xc2[:, b]
+            S321 = np.mean(Xc[:, a] ** 3 * Xc2[:, b] * fc0)
+            S231 = np.mean(Xc2[:, a] * Xc[:, b] ** 3 * fc0)
+            S420 = np.mean(Xc2[:, a] ** 2 * Xc2[:, b])
+            S240 = np.mean(Xc2[:, a] * Xc2[:, b] ** 2)
+            S222 = np.mean(xa2_xb2 * fc0_2)
+            S224 = np.mean(xa2_xb2 * fc0_4)
+            S221 = np.mean(xa2_xb2 * fc0)
 
-                        temp_i0 = (
-                            S3111
-                            - m2110 * covXf[ii]
-                            - 2.0 * m1110 * X11f1[ii, ii]
-                            - M21[ll, ii] * X11f1[kk, ii]
-                            - M21[kk, ii] * X11f1[ll, ii]
-                        )
-                        temp_k0 = (
-                            S2211
-                            - m2110 * covXf[kk]
-                            - 2.0 * m1110 * X11f1[kk, ii]
-                            - M21[ll, ii] * X11f1[kk, kk]
-                            - M21[kk, ii] * X11f1[ll, kk]
-                        )
-                        temp_l0 = (
-                            S2121
-                            - m2110 * covXf[ll]
-                            - 2.0 * m1110 * X11f1[ll, ii]
-                            - M21[kk, ii] * X11f1[ll, ll]
-                            - M21[ll, ii] * X11f1[kk, ll]
-                        )
-                        temp_ii = (
-                            S4110 - m2110 * M11[ii, ii] - 2.0 * m1110 * M21[ii, ii] - 2.0 * M21[ll, ii] * M21[kk, ii]
-                        )
-                        temp_var = (
-                            S2112
-                            - m2110 * fvar
-                            - 2.0 * m1110 * X1f2[ii]
-                            - M21[ll, ii] * X1f2[kk]
-                            - M21[kk, ii] * X1f2[ll]
-                        )
-                        temp_kurt = (
-                            S2114
-                            - m2110 * fkurt
-                            - 2.0 * m1110 * X1f4[ii]
-                            - M21[ll, ii] * X1f4[kk]
-                            - M21[kk, ii] * X1f4[ll]
-                            - 4.0 * S2111 * fskew
-                            + 4.0
-                            * fskew
-                            * (2.0 * m1110 * covXf[ii] + M21[ll, ii] * covXf[kk] + M21[kk, ii] * covXf[ll])
-                        )
+            temp_a0 = (
+                S321
+                - M22[b, a] * covXf[a]
+                - 2.0 * M21[a, b] * X11f1[a, a]
+                - 2.0 * M21[b, a] * X11f1[b, a]
+            )
+            temp_b0 = (
+                S231
+                - M22[a, b] * covXf[b]
+                - 2.0 * M21[b, a] * X11f1[b, b]
+                - 2.0 * M21[a, b] * X11f1[a, b]
+            )
+            temp_aa = (
+                S420
+                - M22[b, a] * M11[a, a]
+                - 2.0 * M21[a, b] * M21[a, a]
+                - 2.0 * M21[b, a] * M21[b, a]
+            )
+            temp_bb = (
+                S240
+                - M22[a, b] * M11[b, b]
+                - 2.0 * M21[b, a] * M21[b, b]
+                - 2.0 * M21[a, b] * M21[a, b]
+            )
+            temp_var = S222 - M22[b, a] * fvar - 2.0 * M21[a, b] * X1f2[a] - 2.0 * M21[b, a] * X1f2[b]
+            temp_kurt = (
+                S224
+                - M22[b, a] * fkurt
+                - 2.0 * M21[a, b] * X1f4[a]
+                - 2.0 * M21[b, a] * X1f4[b]
+                - 4.0 * S221 * fskew
+                + 8.0 * fskew * (M21[a, b] * covXf[a] + M21[b, a] * covXf[b])
+            )
 
-                        val = (
-                            (
-                                2.0 * covXf[ii] * covXf[kk] * covXf[ll] * fkurt / fvar4
-                                - 2.0 * covXf[ii] * covXf[kk] * covXf[ll] / fvar2
-                            )
-                            * temp_i0
-                            + (
-                                covXf[ii] ** 2 * covXf[ll] * fkurt / fvar4
-                                + covXf[ll] * (M11[ii, ii] - covXf[ii] ** 2 / fvar) / fvar
-                            )
-                            * temp_k0
-                            + (
-                                covXf[ii] ** 2 * covXf[kk] * fkurt / fvar4
-                                + covXf[kk] * (M11[ii, ii] - covXf[ii] ** 2 / fvar) / fvar
-                            )
-                            * temp_l0
-                            + covXf[kk] * covXf[ll] / fvar * temp_ii
-                            + (
-                                -4.0 * covXf[ii] ** 2 * covXf[kk] * covXf[ll] * fkurt / fvar5
-                                + 2.0 * covXf[kk] * covXf[ll] * covXf[ii] ** 2 / fvar3
-                                - covXf[kk] * covXf[ll] * M11[ii, ii] / fvar2
-                            )
-                            * temp_var
-                            + covXf[ii] ** 2 * covXf[kk] * covXf[ll] * temp_kurt / fvar4
-                        ) / T_obs
-                    elif jj == kk == ll:
-                        mult = 4.0
-                        S411 = np.mean(Xc2[:, jj] ** 2 * Xc[:, ii] * fc[:, 0])
-                        S321 = np.mean(Xc[:, jj] ** 3 * Xc2[:, ii] * fc[:, 0])
-                        S51 = np.mean(Xc[:, jj] ** 5 * Xc[:, ii])
-                        S312 = np.mean(Xc[:, jj] ** 3 * Xc[:, ii] * fc[:, 0] ** 2)
-                        S314 = np.mean(Xc[:, jj] ** 3 * Xc[:, ii] * fc[:, 0] ** 4)
-                        S311 = np.mean(Xc[:, jj] ** 3 * Xc[:, ii] * fc[:, 0])
+            val = (
+                (
+                    2.0 * covXf[a] * covXf[b] ** 2 * fkurt / fvar4
+                    - 2.0 * covXf[a] * covXf[b] ** 2 / fvar2
+                )
+                * temp_a0
+                + (
+                    2.0 * covXf[a] ** 2 * covXf[b] * fkurt / fvar4
+                    - 2.0 * covXf[a] ** 2 * covXf[b] / fvar2
+                )
+                * temp_b0
+                + M11[b, b] * temp_aa
+                + M11[a, a] * temp_bb
+                + (
+                    -4.0 * covXf[a] ** 2 * covXf[b] ** 2 * fkurt / fvar5
+                    + 2.0 * covXf[a] ** 2 * covXf[b] ** 2 / fvar3
+                )
+                * temp_var
+                + covXf[a] ** 2 * covXf[b] ** 2 * temp_kurt / fvar4
+            ) / T_obs
+            cm4_sum += 6.0 * val
 
-                        temp_j0 = (
-                            S411
-                            - M31[ii, jj] * covXf[jj]
-                            - 3.0 * M21[ii, jj] * X11f1[jj, jj]
-                            - M21[jj, jj] * X11f1[ii, jj]
-                        )
-                        temp_i0 = (
-                            S321
-                            - M31[ii, jj] * covXf[ii]
-                            - 3.0 * M21[ii, jj] * X11f1[ii, jj]
-                            - M21[jj, jj] * X11f1[ii, ii]
-                        )
-                        temp_jj = S51 - M31[ii, jj] * M11[jj, jj] - 4.0 * M21[ii, jj] * M21[jj, jj]
-                        temp_var = S312 - M31[ii, jj] * fvar - 3.0 * M21[ii, jj] * X1f2[jj] - M21[jj, jj] * X1f2[ii]
-                        temp_kurt = (
-                            S314
-                            - M31[ii, jj] * fkurt
-                            - 3.0 * M21[ii, jj] * X1f4[jj]
-                            - M21[jj, jj] * X1f4[ii]
-                            - 4.0 * S311 * fskew
-                            + 4.0 * fskew * (3.0 * M21[ii, jj] * covXf[jj] + M21[jj, jj] * covXf[ii])
-                        )
+    # Partition (2, 1, 1)
+    for a in range(P):
+        for b in range(P):
+            if b == a:
+                continue
+            for c in range(b + 1, P):
+                if c == a:
+                    continue
+                xa2_xb_xc = Xc2[:, a] * Xc[:, b] * Xc[:, c]
+                S3111 = np.mean(Xc[:, a] ** 3 * Xc[:, b] * Xc[:, c] * fc0)
+                S2211 = np.mean(Xc2[:, a] * Xc2[:, b] * Xc[:, c] * fc0)
+                S2121 = np.mean(Xc2[:, a] * Xc[:, b] * Xc2[:, c] * fc0)
+                S4110 = np.mean(Xc2[:, a] ** 2 * Xc[:, b] * Xc[:, c])
+                S2112 = np.mean(xa2_xb_xc * fc0_2)
+                S2114 = np.mean(xa2_xb_xc * fc0_4)
+                S2111 = np.mean(xa2_xb_xc * fc0)
+                m2110 = np.mean(xa2_xb_xc)
+                m1110 = np.mean(Xc[:, a] * Xc[:, b] * Xc[:, c])
 
-                        val = (
-                            (
-                                3.0 * covXf[jj] ** 2 * covXf[ii] * fkurt / fvar4
-                                - 9.0 * covXf[jj] ** 2 * covXf[ii] / fvar2
-                                + 3.0 * covXf[ii] * M11[jj, jj] / fvar
-                            )
-                            * temp_j0
-                            + (
-                                covXf[jj] ** 3 * fkurt / fvar4
-                                + 3.0 * covXf[jj] * (M11[jj, jj] - covXf[jj] ** 2 / fvar) / fvar
-                            )
-                            * temp_i0
-                            + 3.0 * covXf[jj] * covXf[ii] / fvar * temp_jj
-                            + (
-                                -4.0 * covXf[jj] ** 3 * covXf[ii] * fkurt / fvar5
-                                - 3.0 * covXf[jj] * covXf[ii] * M11[jj, jj] / fvar2
-                                + 6.0 * covXf[jj] ** 3 * covXf[ii] / fvar3
-                            )
-                            * temp_var
-                            + covXf[jj] ** 3 * covXf[ii] * temp_kurt / fvar4
-                        ) / T_obs
-                    elif jj == kk:
-                        mult = 12.0
-                        S3111 = np.mean(Xc[:, jj] ** 3 * Xc[:, ii] * Xc[:, ll] * fc[:, 0])
-                        S2211 = np.mean(Xc2[:, jj] * Xc2[:, ii] * Xc[:, ll] * fc[:, 0])
-                        S2121 = np.mean(Xc2[:, jj] * Xc[:, ii] * Xc2[:, ll] * fc[:, 0])
-                        S4110 = np.mean(Xc2[:, jj] ** 2 * Xc[:, ii] * Xc[:, ll])
-                        S2112 = np.mean(Xc2[:, jj] * Xc[:, ii] * Xc[:, ll] * fc[:, 0] ** 2)
-                        S2114 = np.mean(Xc2[:, jj] * Xc[:, ii] * Xc[:, ll] * fc[:, 0] ** 4)
-                        S2111 = np.mean(Xc2[:, jj] * Xc[:, ii] * Xc[:, ll] * fc[:, 0])
-                        m2110 = np.mean(Xc2[:, jj] * Xc[:, ii] * Xc[:, ll])
-                        m1110 = np.mean(Xc[:, jj] * Xc[:, ii] * Xc[:, ll])
+                temp_a0 = (
+                    S3111
+                    - m2110 * covXf[a]
+                    - 2.0 * m1110 * X11f1[a, a]
+                    - M21[c, a] * X11f1[b, a]
+                    - M21[b, a] * X11f1[c, a]
+                )
+                temp_b0 = (
+                    S2211
+                    - m2110 * covXf[b]
+                    - 2.0 * m1110 * X11f1[b, a]
+                    - M21[c, a] * X11f1[b, b]
+                    - M21[b, a] * X11f1[c, b]
+                )
+                temp_c0 = (
+                    S2121
+                    - m2110 * covXf[c]
+                    - 2.0 * m1110 * X11f1[c, a]
+                    - M21[b, a] * X11f1[c, c]
+                    - M21[c, a] * X11f1[b, c]
+                )
+                temp_aa = S4110 - m2110 * M11[a, a] - 2.0 * m1110 * M21[a, a] - 2.0 * M21[c, a] * M21[b, a]
+                temp_var = (
+                    S2112
+                    - m2110 * fvar
+                    - 2.0 * m1110 * X1f2[a]
+                    - M21[c, a] * X1f2[b]
+                    - M21[b, a] * X1f2[c]
+                )
+                temp_kurt = (
+                    S2114
+                    - m2110 * fkurt
+                    - 2.0 * m1110 * X1f4[a]
+                    - M21[c, a] * X1f4[b]
+                    - M21[b, a] * X1f4[c]
+                    - 4.0 * S2111 * fskew
+                    + 4.0 * fskew * (2.0 * m1110 * covXf[a] + M21[c, a] * covXf[b] + M21[b, a] * covXf[c])
+                )
 
-                        temp_j0 = (
-                            S3111
-                            - m2110 * covXf[jj]
-                            - 2.0 * m1110 * X11f1[jj, jj]
-                            - M21[ll, jj] * X11f1[ii, jj]
-                            - M21[ii, jj] * X11f1[ll, jj]
-                        )
-                        temp_i0 = (
-                            S2211
-                            - m2110 * covXf[ii]
-                            - 2.0 * m1110 * X11f1[ii, jj]
-                            - M21[ll, jj] * X11f1[ii, ii]
-                            - M21[ii, jj] * X11f1[ll, ii]
-                        )
-                        temp_l0 = (
-                            S2121
-                            - m2110 * covXf[ll]
-                            - 2.0 * m1110 * X11f1[ll, jj]
-                            - M21[ii, jj] * X11f1[ll, ll]
-                            - M21[ll, jj] * X11f1[ii, ll]
-                        )
-                        temp_jj = (
-                            S4110 - m2110 * M11[jj, jj] - 2.0 * m1110 * M21[jj, jj] - 2.0 * M21[ll, jj] * M21[ii, jj]
-                        )
-                        temp_var = (
-                            S2112
-                            - m2110 * fvar
-                            - 2.0 * m1110 * X1f2[jj]
-                            - M21[ll, jj] * X1f2[ii]
-                            - M21[ii, jj] * X1f2[ll]
-                        )
-                        temp_kurt = (
-                            S2114
-                            - m2110 * fkurt
-                            - 2.0 * m1110 * X1f4[jj]
-                            - M21[ll, jj] * X1f4[ii]
-                            - M21[ii, jj] * X1f4[ll]
-                            - 4.0 * S2111 * fskew
-                            + 4.0
-                            * fskew
-                            * (2.0 * m1110 * covXf[jj] + M21[ll, jj] * covXf[ii] + M21[ii, jj] * covXf[ll])
-                        )
+                val = (
+                    (
+                        2.0 * covXf[a] * covXf[b] * covXf[c] * fkurt / fvar4
+                        - 2.0 * covXf[a] * covXf[b] * covXf[c] / fvar2
+                    )
+                    * temp_a0
+                    + (
+                        covXf[a] ** 2 * covXf[c] * fkurt / fvar4
+                        + covXf[c] * (M11[a, a] - covXf[a] ** 2 / fvar) / fvar
+                    )
+                    * temp_b0
+                    + (
+                        covXf[a] ** 2 * covXf[b] * fkurt / fvar4
+                        + covXf[b] * (M11[a, a] - covXf[a] ** 2 / fvar) / fvar
+                    )
+                    * temp_c0
+                    + covXf[b] * covXf[c] / fvar * temp_aa
+                    + (
+                        -4.0 * covXf[a] ** 2 * covXf[b] * covXf[c] * fkurt / fvar5
+                        + 2.0 * covXf[b] * covXf[c] * covXf[a] ** 2 / fvar3
+                        - covXf[b] * covXf[c] * M11[a, a] / fvar2
+                    )
+                    * temp_var
+                    + covXf[a] ** 2 * covXf[b] * covXf[c] * temp_kurt / fvar4
+                ) / T_obs
+                cm4_sum += 12.0 * val
 
-                        val = (
-                            (
-                                2.0 * covXf[jj] * covXf[ii] * covXf[ll] * fkurt / fvar4
-                                - 2.0 * covXf[jj] * covXf[ii] * covXf[ll] / fvar2
-                            )
-                            * temp_j0
-                            + (
-                                covXf[jj] ** 2 * covXf[ll] * fkurt / fvar4
-                                + covXf[ll] * (M11[jj, jj] - covXf[jj] ** 2 / fvar) / fvar
-                            )
-                            * temp_i0
-                            + (
-                                covXf[jj] ** 2 * covXf[ii] * fkurt / fvar4
-                                + covXf[ii] * (M11[jj, jj] - covXf[jj] ** 2 / fvar) / fvar
-                            )
-                            * temp_l0
-                            + covXf[ii] * covXf[ll] / fvar * temp_jj
-                            + (
-                                -4.0 * covXf[jj] ** 2 * covXf[ii] * covXf[ll] * fkurt / fvar5
-                                + 2.0 * covXf[ii] * covXf[ll] * covXf[jj] ** 2 / fvar3
-                                - covXf[ii] * covXf[ll] * M11[jj, jj] / fvar2
-                            )
-                            * temp_var
-                            + covXf[jj] ** 2 * covXf[ii] * covXf[ll] * temp_kurt / fvar4
-                        ) / T_obs
-                    elif kk == ll:
-                        mult = 12.0
-                        S3111 = np.mean(Xc[:, kk] ** 3 * Xc[:, ii] * Xc[:, jj] * fc[:, 0])
-                        S2211 = np.mean(Xc2[:, kk] * Xc2[:, ii] * Xc[:, jj] * fc[:, 0])
-                        S2121 = np.mean(Xc2[:, kk] * Xc[:, ii] * Xc2[:, jj] * fc[:, 0])
-                        S4110 = np.mean(Xc2[:, kk] ** 2 * Xc[:, ii] * Xc[:, jj])
-                        S2112 = np.mean(Xc2[:, kk] * Xc[:, ii] * Xc[:, jj] * fc[:, 0] ** 2)
-                        S2114 = np.mean(Xc2[:, kk] * Xc[:, ii] * Xc[:, jj] * fc[:, 0] ** 4)
-                        S2111 = np.mean(Xc2[:, kk] * Xc[:, ii] * Xc[:, jj] * fc[:, 0])
-                        m2110 = np.mean(Xc2[:, kk] * Xc[:, ii] * Xc[:, jj])
-                        m1110 = np.mean(Xc[:, kk] * Xc[:, ii] * Xc[:, jj])
+    # Partition (1, 1, 1, 1)
+    for a in range(P):
+        for b in range(a + 1, P):
+            for c in range(b + 1, P):
+                for d in range(c + 1, P):
+                    prod_abcd = Xc[:, a] * Xc[:, b] * Xc[:, c] * Xc[:, d]
+                    S11114 = np.mean(prod_abcd * fc0_4)
+                    S11112 = np.mean(prod_abcd * fc0_2)
+                    S11111 = np.mean(prod_abcd * fc0)
+                    S21111 = np.mean(Xc2[:, a] * Xc[:, b] * Xc[:, c] * Xc[:, d] * fc0)
+                    S12111 = np.mean(Xc[:, a] * Xc2[:, b] * Xc[:, c] * Xc[:, d] * fc0)
+                    S11211 = np.mean(Xc[:, a] * Xc[:, b] * Xc2[:, c] * Xc[:, d] * fc0)
+                    S11121 = np.mean(Xc[:, a] * Xc[:, b] * Xc[:, c] * Xc2[:, d] * fc0)
+                    m1111 = np.mean(prod_abcd)
+                    m01110 = np.mean(Xc[:, b] * Xc[:, c] * Xc[:, d])
+                    m10110 = np.mean(Xc[:, a] * Xc[:, c] * Xc[:, d])
+                    m11010 = np.mean(Xc[:, a] * Xc[:, b] * Xc[:, d])
+                    m11100 = np.mean(Xc[:, a] * Xc[:, b] * Xc[:, c])
 
-                        temp_k0 = (
-                            S3111
-                            - m2110 * covXf[kk]
-                            - 2.0 * m1110 * X11f1[kk, kk]
-                            - M21[jj, kk] * X11f1[ii, kk]
-                            - M21[ii, kk] * X11f1[jj, kk]
-                        )
-                        temp_i0 = (
-                            S2211
-                            - m2110 * covXf[ii]
-                            - 2.0 * m1110 * X11f1[ii, kk]
-                            - M21[jj, kk] * X11f1[ii, ii]
-                            - M21[ii, kk] * X11f1[jj, ii]
-                        )
-                        temp_j0 = (
-                            S2121
-                            - m2110 * covXf[jj]
-                            - 2.0 * m1110 * X11f1[jj, kk]
-                            - M21[ii, kk] * X11f1[jj, jj]
-                            - M21[jj, kk] * X11f1[ii, jj]
-                        )
-                        temp_kk = (
-                            S4110 - m2110 * M11[kk, kk] - 2.0 * m1110 * M21[kk, kk] - 2.0 * M21[jj, kk] * M21[ii, kk]
-                        )
-                        temp_var = (
-                            S2112
-                            - m2110 * fvar
-                            - 2.0 * m1110 * X1f2[kk]
-                            - M21[jj, kk] * X1f2[ii]
-                            - M21[ii, kk] * X1f2[jj]
-                        )
-                        temp_kurt = (
-                            S2114
-                            - m2110 * fkurt
-                            - 2.0 * m1110 * X1f4[kk]
-                            - M21[jj, kk] * X1f4[ii]
-                            - M21[ii, kk] * X1f4[jj]
-                            - 4.0 * S2111 * fskew
-                            + 4.0
-                            * fskew
-                            * (2.0 * m1110 * covXf[kk] + M21[jj, kk] * covXf[ii] + M21[ii, kk] * covXf[jj])
-                        )
+                    temp_a = (
+                        S21111
+                        - m1111 * covXf[a]
+                        - m01110 * X11f1[a, a]
+                        - m10110 * X11f1[b, a]
+                        - m11010 * X11f1[c, a]
+                        - m11100 * X11f1[d, a]
+                    )
+                    temp_b = (
+                        S12111
+                        - m1111 * covXf[b]
+                        - m01110 * X11f1[a, b]
+                        - m10110 * X11f1[b, b]
+                        - m11010 * X11f1[c, b]
+                        - m11100 * X11f1[d, b]
+                    )
+                    temp_c = (
+                        S11211
+                        - m1111 * covXf[c]
+                        - m01110 * X11f1[a, c]
+                        - m10110 * X11f1[b, c]
+                        - m11010 * X11f1[c, c]
+                        - m11100 * X11f1[d, c]
+                    )
+                    temp_d = (
+                        S11121
+                        - m1111 * covXf[d]
+                        - m01110 * X11f1[a, d]
+                        - m10110 * X11f1[b, d]
+                        - m11010 * X11f1[c, d]
+                        - m11100 * X11f1[d, d]
+                    )
+                    temp_kurt = (
+                        S11114
+                        - m1111 * fkurt
+                        - m01110 * X1f4[a]
+                        - m10110 * X1f4[b]
+                        - m11010 * X1f4[c]
+                        - m11100 * X1f4[d]
+                        - 4.0 * S11111 * fskew
+                        + 4.0
+                        * fskew
+                        * (m01110 * covXf[a] + m10110 * covXf[b] + m11010 * covXf[c] + m11100 * covXf[d])
+                    )
+                    temp_var = (
+                        S11112
+                        - m1111 * fvar
+                        - m01110 * X1f2[a]
+                        - m10110 * X1f2[b]
+                        - m11010 * X1f2[c]
+                        - m11100 * X1f2[d]
+                    )
 
-                        val = (
-                            (
-                                2.0 * covXf[kk] * covXf[ii] * covXf[jj] * fkurt / fvar4
-                                - 2.0 * covXf[kk] * covXf[ii] * covXf[jj] / fvar2
-                            )
-                            * temp_k0
-                            + (
-                                covXf[kk] ** 2 * covXf[jj] * fkurt / fvar4
-                                + covXf[jj] * (M11[kk, kk] - covXf[kk] ** 2 / fvar) / fvar
-                            )
-                            * temp_i0
-                            + (
-                                covXf[kk] ** 2 * covXf[ii] * fkurt / fvar4
-                                + covXf[ii] * (M11[kk, kk] - covXf[kk] ** 2 / fvar) / fvar
-                            )
-                            * temp_j0
-                            + covXf[ii] * covXf[jj] / fvar * temp_kk
-                            + (
-                                -4.0 * covXf[kk] ** 2 * covXf[ii] * covXf[jj] * fkurt / fvar5
-                                + 2.0 * covXf[ii] * covXf[jj] * covXf[kk] ** 2 / fvar3
-                                - covXf[ii] * covXf[jj] * M11[kk, kk] / fvar2
-                            )
-                            * temp_var
-                            + covXf[kk] ** 2 * covXf[ii] * covXf[jj] * temp_kurt / fvar4
-                        ) / T_obs
-                    else:
-                        mult = 24.0
-                        S11114 = np.mean(Xc[:, ii] * Xc[:, jj] * Xc[:, kk] * Xc[:, ll] * fc[:, 0] ** 4)
-                        S11112 = np.mean(Xc[:, ii] * Xc[:, jj] * Xc[:, kk] * Xc[:, ll] * fc[:, 0] ** 2)
-                        S11111 = np.mean(Xc[:, ii] * Xc[:, jj] * Xc[:, kk] * Xc[:, ll] * fc[:, 0])
-                        S21111 = np.mean(Xc2[:, ii] * Xc[:, jj] * Xc[:, kk] * Xc[:, ll] * fc[:, 0])
-                        S12111 = np.mean(Xc[:, ii] * Xc2[:, jj] * Xc[:, kk] * Xc[:, ll] * fc[:, 0])
-                        S11211 = np.mean(Xc[:, ii] * Xc[:, jj] * Xc2[:, kk] * Xc[:, ll] * fc[:, 0])
-                        S11121 = np.mean(Xc[:, ii] * Xc[:, jj] * Xc[:, kk] * Xc2[:, ll] * fc[:, 0])
-                        m1111 = np.mean(Xc[:, ii] * Xc[:, jj] * Xc[:, kk] * Xc[:, ll])
-                        m01110 = np.mean(Xc[:, jj] * Xc[:, kk] * Xc[:, ll])
-                        m10110 = np.mean(Xc[:, ii] * Xc[:, kk] * Xc[:, ll])
-                        m11010 = np.mean(Xc[:, ii] * Xc[:, jj] * Xc[:, ll])
-                        m11100 = np.mean(Xc[:, ii] * Xc[:, jj] * Xc[:, kk])
-
-                        temp_ii = (
-                            S21111
-                            - m1111 * covXf[ii]
-                            - m01110 * X11f1[ii, ii]
-                            - m10110 * X11f1[jj, ii]
-                            - m11010 * X11f1[kk, ii]
-                            - m11100 * X11f1[ll, ii]
+                    val = (
+                        (
+                            covXf[b] * covXf[c] * covXf[d] * temp_a
+                            + covXf[a] * covXf[c] * covXf[d] * temp_b
+                            + covXf[a] * covXf[b] * covXf[d] * temp_c
+                            + covXf[a] * covXf[b] * covXf[c] * temp_d
                         )
-                        temp_jj = (
-                            S12111
-                            - m1111 * covXf[jj]
-                            - m01110 * X11f1[ii, jj]
-                            - m10110 * X11f1[jj, jj]
-                            - m11010 * X11f1[kk, jj]
-                            - m11100 * X11f1[ll, jj]
-                        )
-                        temp_kk = (
-                            S11211
-                            - m1111 * covXf[kk]
-                            - m01110 * X11f1[ii, kk]
-                            - m10110 * X11f1[jj, kk]
-                            - m11010 * X11f1[kk, kk]
-                            - m11100 * X11f1[ll, kk]
-                        )
-                        temp_ll = (
-                            S11121
-                            - m1111 * covXf[ll]
-                            - m01110 * X11f1[ii, ll]
-                            - m10110 * X11f1[jj, ll]
-                            - m11010 * X11f1[kk, ll]
-                            - m11100 * X11f1[ll, ll]
-                        )
-                        temp_kurt = (
-                            S11114
-                            - m1111 * fkurt
-                            - m01110 * X1f4[ii]
-                            - m10110 * X1f4[jj]
-                            - m11010 * X1f4[kk]
-                            - m11100 * X1f4[ll]
-                            - 4.0 * S11111 * fskew
-                            + 4.0
-                            * fskew
-                            * (m01110 * covXf[ii] + m10110 * covXf[jj] + m11010 * covXf[kk] + m11100 * covXf[ll])
-                        )
-                        temp_var = (
-                            S11112
-                            - m1111 * fvar
-                            - m01110 * X1f2[ii]
-                            - m10110 * X1f2[jj]
-                            - m11010 * X1f2[kk]
-                            - m11100 * X1f2[ll]
-                        )
-
-                        val = (
-                            (
-                                covXf[jj] * covXf[kk] * covXf[ll] * temp_ii
-                                + covXf[ii] * covXf[kk] * covXf[ll] * temp_jj
-                                + covXf[ii] * covXf[jj] * covXf[ll] * temp_kk
-                                + covXf[ii] * covXf[jj] * covXf[kk] * temp_ll
-                            )
-                            * fkurt
-                            + covXf[ii] * covXf[jj] * covXf[kk] * covXf[ll] * temp_kurt
-                            - 4.0 * covXf[ii] * covXf[jj] * covXf[kk] * covXf[ll] * fkurt * temp_var / fvar
-                        ) / (T_obs * fvar4)
-                    cm4_sum += mult * val
+                        * fkurt
+                        + covXf[a] * covXf[b] * covXf[c] * covXf[d] * temp_kurt
+                        - 4.0 * covXf[a] * covXf[b] * covXf[c] * covXf[d] * fkurt * temp_var / fvar
+                    ) / (T_obs * fvar4)
+                    cm4_sum += 24.0 * val
 
     return cm4_sum
 
@@ -1571,370 +1333,239 @@ def _calc_CM4_CC(Xc, Xc2, m11, m21, m22, m31, m32, m33, m41, r3, r5, r6, r7, mar
     m41 = m41.T
     rCM4 = 0.0
 
-    for ii in range(P):
-        for jj in range(ii, P):
-            for kk in range(jj, P):
-                for ll in range(kk, P):
-                    if ii == jj == kk == ll:
-                        S8 = np.sum(Xc2[:, ii] ** 4)
-                        val = (
-                            S8 / T_obs
-                            - m31[ii, ii] ** 2
-                            - 8.0 * m41[ii, ii] * m21[ii, ii]
-                            + 16.0 * m11[ii, ii] * m21[ii, ii] ** 2
-                        ) / T_obs
-                        rCM4 += val
-                    elif ii == jj == kk:
-                        S91 = np.sum(Xc2[:, ii] ** 4 * Xc[:, ii] * Xc[:, ll])
-                        S61 = np.sum(Xc2[:, ii] ** 3 * Xc[:, ll])
+    # Partition (4)
+    for a in range(P):
+        S8 = np.sum(Xc2[:, a] ** 4)
+        val = (
+            S8 / T_obs
+            - m31[a, a] ** 2
+            - 8.0 * m41[a, a] * m21[a, a]
+            + 16.0 * m11[a, a] * m21[a, a] ** 2
+        ) / T_obs
+        rCM4 += val
 
-                        temp_ii = (
-                            S91 / T_obs
-                            - m31[ll, ii] * marg6s[ii]
-                            - 3.0 * m21[ll, ii] * marg7s[ii]
-                            - m21[ii, ii] * S61 / T_obs
-                            - 6.0 * m41[ii, ii] * m41[ll, ii]
-                            + 18.0 * m41[ii, ii] * m21[ll, ii] * m11[ii, ii]
-                            + 6.0 * m41[ii, ii] * m21[ii, ii] * m11[ll, ii]
-                        )
-                        temp_ll = (
-                            m33[ll, ii]
-                            - m31[ll, ii] * m11[ll, ll]
-                            - 3.0 * m21[ii, ll] * m21[ll, ii]
-                            - m21[ii, ii] * m21[ll, ll]
-                        )
+    # Partition (3, 1)
+    for a in range(P):
+        for b in range(P):
+            if b == a:
+                continue
+            S91 = np.sum(Xc2[:, a] ** 4 * Xc[:, a] * Xc[:, b])
+            S61 = np.sum(Xc2[:, a] ** 3 * Xc[:, b])
 
-                        val = (
-                            2.0
-                            * r3
-                            * (
-                                np.sqrt(m11[ll, ll] / marg6s[ii]) * temp_ii
-                                + np.sqrt(marg6s[ii] / m11[ll, ll]) * temp_ll
-                            )
-                            / T_obs
-                        )
-                        rCM4 += val
-                    elif ii == jj and kk == ll:
-                        S62 = np.sum(Xc2[:, ii] ** 3 * Xc2[:, kk])
-                        S26 = np.sum(Xc2[:, ii] * Xc2[:, kk] ** 3)
+            temp_a = (
+                S91 / T_obs
+                - m31[b, a] * marg6s[a]
+                - 3.0 * m21[b, a] * marg7s[a]
+                - m21[a, a] * S61 / T_obs
+                - 6.0 * m41[a, a] * m41[b, a]
+                + 18.0 * m41[a, a] * m21[b, a] * m11[a, a]
+                + 6.0 * m41[a, a] * m21[a, a] * m11[b, a]
+            )
+            temp_b = (
+                m33[b, a]
+                - m31[b, a] * m11[b, b]
+                - 3.0 * m21[a, b] * m21[b, a]
+                - m21[a, a] * m21[b, b]
+            )
 
-                        temp_ii = (
-                            S62 / T_obs
-                            - m22[kk, ii] * m22[ii, ii]
-                            - 4.0 * m32[kk, ii] * m21[ii, ii]
-                            - 2.0 * m21[ii, kk] * m32[ii, ii]
-                            - 2.0 * m21[kk, ii] * m41[kk, ii]
-                            + 8.0 * m21[kk, ii] * m21[ii, ii] * m11[kk, ii]
-                            + 8.0 * m21[ii, kk] * m21[ii, ii] * m11[ii, ii]
-                        )
-                        temp_kk = (
-                            S26 / T_obs
-                            - m22[ii, kk] * m22[kk, kk]
-                            - 4.0 * m32[ii, kk] * m21[kk, kk]
-                            - 2.0 * m21[kk, ii] * m32[kk, kk]
-                            - 2.0 * m21[ii, kk] * m41[ii, kk]
-                            + 8.0 * m21[ii, kk] * m21[kk, kk] * m11[ii, kk]
-                            + 8.0 * m21[kk, ii] * m21[kk, kk] * m11[kk, kk]
-                        )
+            val = (
+                2.0
+                * r3
+                * (
+                    np.sqrt(m11[b, b] / marg6s[a]) * temp_a
+                    + np.sqrt(marg6s[a] / m11[b, b]) * temp_b
+                )
+                / T_obs
+            )
+            rCM4 += val
 
-                        val = (
-                            3.0
-                            * r5
-                            * (
-                                np.sqrt(m22[kk, kk] / m22[ii, ii]) * temp_ii
-                                + np.sqrt(m22[ii, ii] / m22[kk, kk]) * temp_kk
-                            )
-                            / T_obs
-                        )
-                        rCM4 += val
-                    elif ii == jj:
-                        S611 = np.sum(Xc2[:, ii] ** 3 * Xc[:, kk] * Xc[:, ll])
-                        S251 = np.sum(Xc2[:, ii] * Xc[:, kk] ** 5 * Xc[:, ll])
-                        S215 = np.sum(Xc2[:, ii] * Xc[:, kk] * Xc[:, ll] ** 5)
-                        S311 = np.sum(Xc2[:, ii] * Xc[:, ii] * Xc[:, kk] * Xc[:, ll])
-                        S221 = np.sum(Xc2[:, ii] * Xc2[:, kk] * Xc[:, ll])
-                        S212 = np.sum(Xc2[:, ii] * Xc[:, kk] * Xc2[:, ll])
-                        m211 = np.mean(Xc2[:, ii] * Xc[:, kk] * Xc[:, ll])
-                        m111 = np.mean(Xc[:, ii] * Xc[:, kk] * Xc[:, ll])
+    # Partition (2, 2)
+    for a in range(P):
+        for b in range(a + 1, P):
+            S62 = np.sum(Xc2[:, a] ** 3 * Xc2[:, b])
+            S26 = np.sum(Xc2[:, a] * Xc2[:, b] ** 3)
 
-                        temp_ii = (
-                            S611 / T_obs
-                            - m211 * m22[ii, ii]
-                            - 4.0 * S311 / T_obs * m21[ii, ii]
-                            - 2.0 * m111 * m32[ii, ii]
-                            - m21[ll, ii] * m41[kk, ii]
-                            - m21[kk, ii] * m41[ll, ii]
-                            + 4.0 * M21_val(m21, kk, ii, P) * m21[ii, ii] * m11[ll, ii]
-                            + 4.0 * M21_val(m21, ll, ii, P) * m21[ii, ii] * m11[kk, ii]
-                            + 8.0 * m111 * m21[ii, ii] * m11[ii, ii]
-                        )
-                        temp_kk = (
-                            S251 / T_obs
-                            - m211 * m22[kk, kk]
-                            - 4.0 * S221 / T_obs * m21[kk, kk]
-                            - m21[ll, ii] * m32[kk, kk]
-                            - 2.0 * m111 * m41[ii, kk]
-                            - M21_val(m21, kk, ii, P) * m41[ll, kk]
-                            + 4.0 * M21_val(m21, kk, ii, P) * m21[kk, kk] * m11[ll, kk]
-                            + 8.0 * m111 * m21[kk, kk] * m11[kk, ii]
-                            + 4.0 * M21_val(m21, ll, ii, P) * m11[kk, kk] * m21[kk, kk]
-                        )
-                        temp_ll = (
-                            S215 / T_obs
-                            - m211 * m22[ll, ll]
-                            - 4.0 * S212 / T_obs * m21[ll, ll]
-                            - M21_val(m21, kk, ii, P) * m32[ll, ll]
-                            - 2.0 * m111 * m41[ii, ll]
-                            - M21_val(m21, ll, ii, P) * m41[kk, ll]
-                            + 4.0 * M21_val(m21, ll, ii, P) * m21[ll, ll] * m11[kk, ll]
-                            + 8.0 * m111 * m21[ll, ll] * m11[ll, ii]
-                            + 4.0 * M21_val(m21, kk, ii, P) * m11[ll, ll] * m21[ll, ll]
-                        )
+            temp_a = (
+                S62 / T_obs
+                - m22[b, a] * m22[a, a]
+                - 4.0 * m32[b, a] * m21[a, a]
+                - 2.0 * m21[a, b] * m32[a, a]
+                - 2.0 * m21[b, a] * m41[b, a]
+                + 8.0 * m21[b, a] * m21[a, a] * m11[b, a]
+                + 8.0 * m21[a, b] * m21[a, a] * m11[a, a]
+            )
+            temp_b = (
+                S26 / T_obs
+                - m22[a, b] * m22[b, b]
+                - 4.0 * m32[a, b] * m21[b, b]
+                - 2.0 * m21[b, a] * m32[b, b]
+                - 2.0 * m21[a, b] * m41[a, b]
+                + 8.0 * m21[a, b] * m21[b, b] * m11[a, b]
+                + 8.0 * m21[b, a] * m21[b, b] * m11[b, b]
+            )
 
-                        val = (
-                            3.0
-                            * r6
-                            * np.sqrt(r5)
-                            * (
-                                2.0 * np.sqrt(np.sqrt(m22[kk, kk] * m22[ll, ll]) / m22[ii, ii]) * temp_ii
-                                + np.sqrt(m22[ii, ii] * np.sqrt(m22[ll, ll] / m22[kk, kk] ** 3)) * temp_kk
-                                + np.sqrt(m22[ii, ii] * np.sqrt(m22[kk, kk] / m22[ll, ll] ** 3)) * temp_ll
-                            )
-                            / T_obs
-                        )
-                        rCM4 += val
-                    elif jj == kk == ll:
-                        S91 = np.sum(Xc2[:, jj] ** 4 * Xc[:, jj] * Xc[:, ii])
-                        S61 = np.sum(Xc2[:, jj] ** 3 * Xc[:, ii])
+            val = (
+                3.0
+                * r5
+                * (
+                    np.sqrt(m22[b, b] / m22[a, a]) * temp_a
+                    + np.sqrt(m22[a, a] / m22[b, b]) * temp_b
+                )
+                / T_obs
+            )
+            rCM4 += val
 
-                        temp_jj = (
-                            S91 / T_obs
-                            - m31[ii, jj] * marg6s[jj]
-                            - 3.0 * m21[ii, jj] * marg7s[jj]
-                            - m21[jj, jj] * S61 / T_obs
-                            - 6.0 * m41[jj, jj] * m41[ii, jj]
-                            + 18.0 * m41[jj, jj] * m21[ii, jj] * m11[jj, jj]
-                            + 6.0 * m41[jj, jj] * m21[jj, jj] * m11[ii, jj]
-                        )
-                        temp_ii = (
-                            m33[ii, jj]
-                            - m31[ii, jj] * m11[ii, ii]
-                            - 3.0 * m21[jj, ii] * m21[ii, jj]
-                            - m21[jj, jj] * m21[ii, ii]
-                        )
+    # Partition (2, 1, 1)
+    for a in range(P):
+        for b in range(P):
+            if b == a:
+                continue
+            for c in range(b + 1, P):
+                if c == a:
+                    continue
+                S611 = np.sum(Xc2[:, a] ** 3 * Xc[:, b] * Xc[:, c])
+                S251 = np.sum(Xc2[:, a] * Xc[:, b] ** 5 * Xc[:, c])
+                S215 = np.sum(Xc2[:, a] * Xc[:, b] * Xc[:, c] ** 5)
+                S311 = np.sum(Xc2[:, a] * Xc[:, a] * Xc[:, b] * Xc[:, c])
+                S221 = np.sum(Xc2[:, a] * Xc2[:, b] * Xc[:, c])
+                S212 = np.sum(Xc2[:, a] * Xc[:, b] * Xc2[:, c])
+                m211 = np.mean(Xc2[:, a] * Xc[:, b] * Xc[:, c])
+                m111 = np.mean(Xc[:, a] * Xc[:, b] * Xc[:, c])
 
-                        val = (
-                            2.0
-                            * r3
-                            * (
-                                np.sqrt(m11[ii, ii] / marg6s[jj]) * temp_jj
-                                + np.sqrt(marg6s[jj] / m11[ii, ii]) * temp_ii
-                            )
-                            / T_obs
-                        )
-                        rCM4 += val
-                    elif jj == kk:
-                        S161 = np.sum(Xc[:, ii] * Xc2[:, jj] ** 3 * Xc[:, ll])
-                        S521 = np.sum(Xc[:, ii] ** 5 * Xc2[:, jj] * Xc[:, ll])
-                        S125 = np.sum(Xc[:, ii] * Xc2[:, jj] * Xc[:, ll] ** 5)
-                        S131 = np.sum(Xc[:, ii] * Xc2[:, jj] * Xc[:, jj] * Xc[:, ll])
-                        S221 = np.sum(Xc2[:, ii] * Xc2[:, jj] * Xc[:, ll])
-                        S122 = np.sum(Xc[:, ii] * Xc2[:, jj] * Xc2[:, ll])
-                        m121 = np.mean(Xc[:, ii] * Xc2[:, jj] * Xc[:, ll])
-                        m111 = np.mean(Xc[:, ii] * Xc[:, jj] * Xc[:, ll])
+                temp_a = (
+                    S611 / T_obs
+                    - m211 * m22[a, a]
+                    - 4.0 * S311 / T_obs * m21[a, a]
+                    - 2.0 * m111 * m32[a, a]
+                    - m21[c, a] * m41[b, a]
+                    - m21[b, a] * m41[c, a]
+                    + 4.0 * m21[b, a] * m21[a, a] * m11[c, a]
+                    + 4.0 * m21[c, a] * m21[a, a] * m11[b, a]
+                    + 8.0 * m111 * m21[a, a] * m11[a, a]
+                )
+                temp_b = (
+                    S251 / T_obs
+                    - m211 * m22[b, b]
+                    - 4.0 * S221 / T_obs * m21[b, b]
+                    - m21[c, a] * m32[b, b]
+                    - 2.0 * m111 * m41[a, b]
+                    - m21[b, a] * m41[c, b]
+                    + 4.0 * m21[b, a] * m21[b, b] * m11[c, b]
+                    + 8.0 * m111 * m21[b, b] * m11[b, a]
+                    + 4.0 * m21[c, a] * m11[b, b] * m21[b, b]
+                )
+                temp_c = (
+                    S215 / T_obs
+                    - m211 * m22[c, c]
+                    - 4.0 * S212 / T_obs * m21[c, c]
+                    - m21[b, a] * m32[c, c]
+                    - 2.0 * m111 * m41[a, c]
+                    - m21[c, a] * m41[b, c]
+                    + 4.0 * m21[c, a] * m21[c, c] * m11[b, c]
+                    + 8.0 * m111 * m21[c, c] * m11[c, a]
+                    + 4.0 * m21[b, a] * m11[c, c] * m21[c, c]
+                )
 
-                        temp_jj = (
-                            S161 / T_obs
-                            - m121 * m22[jj, jj]
-                            - 4.0 * S131 / T_obs * m21[jj, jj]
-                            - 2.0 * m111 * m32[jj, jj]
-                            - M21_val(m21, ll, jj, P) * m41[ii, jj]
-                            - M21_val(m21, ii, jj, P) * m41[ll, jj]
-                            + 4.0 * M21_val(m21, ii, jj, P) * m21[jj, jj] * m11[ll, jj]
-                            + 4.0 * M21_val(m21, ll, jj, P) * m21[jj, jj] * m11[ii, jj]
-                            + 8.0 * m111 * m21[jj, jj] * m11[jj, jj]
-                        )
-                        temp_ii = (
-                            S521 / T_obs
-                            - m121 * m22[ii, ii]
-                            - 4.0 * S221 / T_obs * m21[ii, ii]
-                            - M21_val(m21, ll, jj, P) * m32[ii, ii]
-                            - 2.0 * m111 * m41[jj, ii]
-                            - M21_val(m21, ii, jj, P) * m41[ll, ii]
-                            + 4.0 * M21_val(m21, ii, jj, P) * m21[ii, ii] * m11[ll, ii]
-                            + 8.0 * m111 * m21[ii, ii] * m11[jj, ii]
-                            + 4.0 * M21_val(m21, ll, jj, P) * m11[ii, ii] * m21[ii, ii]
-                        )
-                        temp_ll = (
-                            S125 / T_obs
-                            - m121 * m22[ll, ll]
-                            - 4.0 * S122 / T_obs * m21[ll, ll]
-                            - M21_val(m21, ii, jj, P) * m32[ll, ll]
-                            - 2.0 * m111 * m41[jj, ll]
-                            - M21_val(m21, ll, jj, P) * m41[ii, ll]
-                            + 4.0 * M21_val(m21, ll, jj, P) * m21[ll, ll] * m11[ii, ll]
-                            + 8.0 * m111 * m21[ll, ll] * m11[jj, ll]
-                            + 4.0 * M21_val(m21, ii, jj, P) * m11[ll, ll] * m21[ll, ll]
-                        )
+                val = (
+                    3.0
+                    * r6
+                    * np.sqrt(r5)
+                    * (
+                        2.0 * np.sqrt(np.sqrt(m22[b, b] * m22[c, c]) / m22[a, a]) * temp_a
+                        + np.sqrt(m22[a, a] * np.sqrt(m22[c, c] / m22[b, b] ** 3)) * temp_b
+                        + np.sqrt(m22[a, a] * np.sqrt(m22[b, b] / m22[c, c] ** 3)) * temp_c
+                    )
+                    / T_obs
+                )
+                rCM4 += val
 
-                        val = (
-                            3.0
-                            * r6
-                            * np.sqrt(r5)
-                            * (
-                                2.0 * np.sqrt(np.sqrt(m22[ii, ii] * m22[ll, ll]) / m22[jj, jj]) * temp_jj
-                                + np.sqrt(m22[jj, jj] * np.sqrt(m22[ll, ll] / m22[ii, ii] ** 3)) * temp_ii
-                                + np.sqrt(m22[jj, jj] * np.sqrt(m22[ii, ii] / m22[ll, ll] ** 3)) * temp_ll
-                            )
-                            / T_obs
-                        )
-                        rCM4 += val
-                    elif kk == ll:
-                        S116 = np.sum(Xc[:, ii] * Xc[:, jj] * Xc[:, kk] ** 6)
-                        S152 = np.sum(Xc[:, ii] * Xc[:, jj] ** 5 * Xc2[:, kk])
-                        S512 = np.sum(Xc[:, ii] ** 5 * Xc[:, jj] * Xc2[:, kk])
-                        S113 = np.sum(Xc[:, ii] * Xc[:, jj] * Xc2[:, kk] * Xc[:, kk])
-                        S122 = np.sum(Xc[:, ii] * Xc2[:, jj] * Xc2[:, kk])
-                        S212 = np.sum(Xc2[:, ii] * Xc[:, jj] * Xc2[:, kk])
-                        m112 = np.mean(Xc[:, ii] * Xc[:, jj] * Xc2[:, kk])
-                        m111 = np.mean(Xc[:, ii] * Xc[:, jj] * Xc[:, kk])
+    # Partition (1, 1, 1, 1)
+    for a in range(P):
+        for b in range(a + 1, P):
+            for c in range(b + 1, P):
+                for d in range(c + 1, P):
+                    S5111 = np.sum(Xc2[:, a] ** 2 * Xc[:, a] * Xc[:, b] * Xc[:, c] * Xc[:, d])
+                    S1511 = np.sum(Xc[:, a] * Xc2[:, b] ** 2 * Xc[:, b] * Xc[:, c] * Xc[:, d])
+                    S1151 = np.sum(Xc[:, a] * Xc[:, b] * Xc2[:, c] ** 2 * Xc[:, c] * Xc[:, d])
+                    S1115 = np.sum(Xc[:, a] * Xc[:, b] * Xc[:, c] * Xc2[:, d] ** 2 * Xc[:, d])
+                    S2111 = np.sum(Xc2[:, a] * Xc[:, b] * Xc[:, c] * Xc[:, d])
+                    S1211 = np.sum(Xc[:, a] * Xc2[:, b] * Xc[:, c] * Xc[:, d])
+                    S1121 = np.sum(Xc[:, a] * Xc[:, b] * Xc2[:, c] * Xc[:, d])
+                    S1112 = np.sum(Xc[:, a] * Xc[:, b] * Xc[:, c] * Xc2[:, d])
+                    m1111 = np.mean(Xc[:, a] * Xc[:, b] * Xc[:, c] * Xc[:, d])
+                    m0111 = np.mean(Xc[:, b] * Xc[:, c] * Xc[:, d])
+                    m1011 = np.mean(Xc[:, a] * Xc[:, c] * Xc[:, d])
+                    m1101 = np.mean(Xc[:, a] * Xc[:, b] * Xc[:, d])
+                    m1110 = np.mean(Xc[:, a] * Xc[:, b] * Xc[:, c])
 
-                        temp_kk = (
-                            S116 / T_obs
-                            - m112 * m22[kk, kk]
-                            - 4.0 * S113 / T_obs * m21[kk, kk]
-                            - 2.0 * m111 * m32[kk, kk]
-                            - M21_val(m21, jj, kk, P) * m41[ii, kk]
-                            - M21_val(m21, ii, kk, P) * m41[jj, kk]
-                            + 4.0 * M21_val(m21, ii, kk, P) * m21[kk, kk] * m11[jj, kk]
-                            + 4.0 * M21_val(m21, jj, kk, P) * m21[kk, kk] * m11[ii, kk]
-                            + 8.0 * m111 * m21[kk, kk] * m11[kk, kk]
-                        )
-                        temp_ii = (
-                            S512 / T_obs
-                            - m112 * m22[ii, ii]
-                            - 4.0 * S212 / T_obs * m21[ii, ii]
-                            - M21_val(m21, jj, kk, P) * m32[ii, ii]
-                            - 2.0 * m111 * m41[kk, ii]
-                            - M21_val(m21, ii, kk, P) * m41[jj, ii]
-                            + 4.0 * M21_val(m21, ii, kk, P) * m21[ii, ii] * m11[jj, ii]
-                            + 8.0 * m111 * m21[ii, ii] * m11[kk, ii]
-                            + 4.0 * M21_val(m21, jj, kk, P) * m11[ii, ii] * m21[ii, ii]
-                        )
-                        temp_jj = (
-                            S152 / T_obs
-                            - m112 * m22[jj, jj]
-                            - 4.0 * S122 / T_obs * m21[jj, jj]
-                            - M21_val(m21, ii, kk, P) * m32[jj, jj]
-                            - 2.0 * m111 * m41[kk, jj]
-                            - M21_val(m21, jj, kk, P) * m41[ii, jj]
-                            + 4.0 * M21_val(m21, jj, kk, P) * m21[jj, jj] * m11[ii, jj]
-                            + 8.0 * m111 * m21[jj, jj] * m11[kk, jj]
-                            + 4.0 * M21_val(m21, ii, kk, P) * m11[jj, jj] * m21[jj, jj]
-                        )
+                    temp_a = (
+                        S5111 / T_obs
+                        - m1111 * m22[a, a]
+                        - 4.0 * S2111 / T_obs * m21[a, a]
+                        - m0111 * m41[a, a]
+                        - m1011 * m41[b, a]
+                        - m1101 * m41[c, a]
+                        - m1110 * m41[d, a]
+                        + 4.0 * m1110 * m21[a, a] * m11[d, a]
+                        + 4.0 * m1101 * m21[a, a] * m11[c, a]
+                        + 4.0 * m1011 * m21[a, a] * m11[b, a]
+                        + 4.0 * m0111 * m11[a, a] * m21[a, a]
+                    )
+                    temp_b = (
+                        S1511 / T_obs
+                        - m1111 * m22[b, b]
+                        - 4.0 * S1211 / T_obs * m21[b, b]
+                        - m0111 * m41[a, b]
+                        - m1011 * m41[b, b]
+                        - m1101 * m41[c, b]
+                        - m1110 * m41[d, b]
+                        + 4.0 * m1110 * m21[b, b] * m11[d, b]
+                        + 4.0 * m1101 * m21[b, b] * m11[c, b]
+                        + 4.0 * m1011 * m21[b, b] * m11[b, b]
+                        + 4.0 * m0111 * m11[a, b] * m21[b, b]
+                    )
+                    temp_c = (
+                        S1151 / T_obs
+                        - m1111 * m22[c, c]
+                        - 4.0 * S1121 / T_obs * m21[c, c]
+                        - m0111 * m41[a, c]
+                        - m1011 * m41[b, c]
+                        - m1101 * m41[c, c]
+                        - m1110 * m41[d, c]
+                        + 4.0 * m1110 * m21[c, c] * m11[d, c]
+                        + 4.0 * m1101 * m21[c, c] * m11[c, c]
+                        + 4.0 * m1011 * m21[c, c] * m11[b, c]
+                        + 4.0 * m0111 * m11[a, c] * m21[c, c]
+                    )
+                    temp_d = (
+                        S1115 / T_obs
+                        - m1111 * m22[d, d]
+                        - 4.0 * S1112 / T_obs * m21[d, d]
+                        - m0111 * m41[a, d]
+                        - m1011 * m41[b, d]
+                        - m1101 * m41[c, d]
+                        - m1110 * m41[d, d]
+                        + 4.0 * m1110 * m21[d, d] * m11[d, d]
+                        + 4.0 * m1101 * m21[d, d] * m11[c, d]
+                        + 4.0 * m1011 * m21[d, d] * m11[b, d]
+                        + 4.0 * m0111 * m11[a, d] * m21[d, d]
+                    )
 
-                        val = (
-                            3.0
-                            * r6
-                            * np.sqrt(r5)
-                            * (
-                                2.0 * np.sqrt(np.sqrt(m22[ii, ii] * m22[jj, jj]) / m22[kk, kk]) * temp_kk
-                                + np.sqrt(m22[kk, kk] * np.sqrt(m22[jj, jj] / m22[ii, ii] ** 3)) * temp_ii
-                                + np.sqrt(m22[kk, kk] * np.sqrt(m22[ii, ii] / m22[jj, jj] ** 3)) * temp_jj
-                            )
-                            / T_obs
+                    val = (
+                        6.0
+                        * r7
+                        * r5
+                        * (
+                            np.sqrt(np.sqrt((m22[b, b] * m22[c, c] * m22[d, d]) / m22[a, a] ** 3)) * temp_a
+                            + np.sqrt(np.sqrt((m22[a, a] * m22[c, c] * m22[d, d]) / m22[b, b] ** 3)) * temp_b
+                            + np.sqrt(np.sqrt((m22[a, a] * m22[b, b] * m22[d, d]) / m22[c, c] ** 3)) * temp_c
+                            + np.sqrt(np.sqrt((m22[a, a] * m22[b, b] * m22[c, c]) / m22[d, d] ** 3)) * temp_d
                         )
-                        rCM4 += val
-                    else:
-                        S5111 = np.sum(Xc2[:, ii] ** 2 * Xc[:, ii] * Xc[:, jj] * Xc[:, kk] * Xc[:, ll])
-                        S1511 = np.sum(Xc[:, ii] * Xc2[:, jj] ** 2 * Xc[:, jj] * Xc[:, kk] * Xc[:, ll])
-                        S1151 = np.sum(Xc[:, ii] * Xc[:, jj] * Xc2[:, kk] ** 2 * Xc[:, kk] * Xc[:, ll])
-                        S1115 = np.sum(Xc[:, ii] * Xc[:, jj] * Xc[:, kk] * Xc2[:, ll] ** 2 * Xc[:, ll])
-                        S2111 = np.sum(Xc2[:, ii] * Xc[:, jj] * Xc[:, kk] * Xc[:, ll])
-                        S1211 = np.sum(Xc[:, ii] * Xc2[:, jj] * Xc[:, kk] * Xc[:, ll])
-                        S1121 = np.sum(Xc[:, ii] * Xc[:, jj] * Xc2[:, kk] * Xc[:, ll])
-                        S1112 = np.sum(Xc[:, ii] * Xc[:, jj] * Xc[:, kk] * Xc2[:, ll])
-                        m1111 = np.mean(Xc[:, ii] * Xc[:, jj] * Xc[:, kk] * Xc[:, ll])
-                        m0111 = np.mean(Xc[:, jj] * Xc[:, kk] * Xc[:, ll])
-                        m1011 = np.mean(Xc[:, ii] * Xc[:, kk] * Xc[:, ll])
-                        m1101 = np.mean(Xc[:, ii] * Xc[:, jj] * Xc[:, ll])
-                        m1110 = np.mean(Xc[:, ii] * Xc[:, jj] * Xc[:, kk])
-
-                        temp_ii = (
-                            S5111 / T_obs
-                            - m1111 * m22[ii, ii]
-                            - 4.0 * S2111 / T_obs * m21[ii, ii]
-                            - m0111 * m41[ii, ii]
-                            - m1011 * m41[jj, ii]
-                            - m1101 * m41[kk, ii]
-                            - m1110 * m41[ll, ii]
-                            + 4.0 * m1110 * m21[ii, ii] * m11[ll, ii]
-                            + 4.0 * m1101 * m21[ii, ii] * m11[kk, ii]
-                            + 4.0 * m1011 * m21[ii, ii] * m11[jj, ii]
-                            + 4.0 * m0111 * m11[ii, ii] * m21[ii, ii]
-                        )
-                        temp_jj = (
-                            S1511 / T_obs
-                            - m1111 * m22[jj, jj]
-                            - 4.0 * S1211 / T_obs * m21[jj, jj]
-                            - m0111 * m41[ii, jj]
-                            - m1011 * m41[jj, jj]
-                            - m1101 * m41[kk, jj]
-                            - m1110 * m41[ll, jj]
-                            + 4.0 * m1110 * m21[jj, jj] * m11[ll, jj]
-                            + 4.0 * m1101 * m21[jj, jj] * m11[kk, jj]
-                            + 4.0 * m1011 * m21[jj, jj] * m11[jj, jj]
-                            + 4.0 * m0111 * m11[ii, jj] * m21[jj, jj]
-                        )
-                        temp_kk = (
-                            S1151 / T_obs
-                            - m1111 * m22[kk, kk]
-                            - 4.0 * S1121 / T_obs * m21[kk, kk]
-                            - m0111 * m41[ii, kk]
-                            - m1011 * m41[jj, kk]
-                            - m1101 * m41[kk, kk]
-                            - m1110 * m41[ll, kk]
-                            + 4.0 * m1110 * m21[kk, kk] * m11[ll, kk]
-                            + 4.0 * m1101 * m21[kk, kk] * m11[kk, kk]
-                            + 4.0 * m1011 * m21[kk, kk] * m11[jj, kk]
-                            + 4.0 * m0111 * m11[ii, kk] * m21[kk, kk]
-                        )
-                        temp_ll = (
-                            S1115 / T_obs
-                            - m1111 * m22[ll, ll]
-                            - 4.0 * S1112 / T_obs * m21[ll, ll]
-                            - m0111 * m41[ii, ll]
-                            - m1011 * m41[jj, ll]
-                            - m1101 * m41[kk, ll]
-                            - m1110 * m41[ll, ll]
-                            + 4.0 * m1110 * m21[ll, ll] * m11[ll, ll]
-                            + 4.0 * m1101 * m21[ll, ll] * m11[kk, ll]
-                            + 4.0 * m1011 * m21[ll, ll] * m11[jj, ll]
-                            + 4.0 * m0111 * m11[ii, ll] * m21[ll, ll]
-                        )
-
-                        val = (
-                            6.0
-                            * r7
-                            * r5
-                            * (
-                                np.sqrt(np.sqrt((m22[jj, jj] * m22[kk, kk] * m22[ll, ll]) / m22[ii, ii] ** 3)) * temp_ii
-                                + np.sqrt(np.sqrt((m22[ii, ii] * m22[kk, kk] * m22[ll, ll]) / m22[jj, jj] ** 3))
-                                * temp_jj
-                                + np.sqrt(np.sqrt((m22[ii, ii] * m22[jj, jj] * m22[ll, ll]) / m22[kk, kk] ** 3))
-                                * temp_kk
-                                + np.sqrt(np.sqrt((m22[ii, ii] * m22[jj, jj] * m22[kk, kk]) / m22[ll, ll] ** 3))
-                                * temp_ll
-                            )
-                            / T_obs
-                        )
-                        rCM4 += val
+                        / T_obs
+                    )
+                    rCM4 += val
 
     return rCM4
-
-
-def M21_val(m21, a, b, P):
-    return m21[a, b]
 
 
 def _calc_M4_T12(margkurts, margvars, N_assets):

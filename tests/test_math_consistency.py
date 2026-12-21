@@ -380,3 +380,47 @@ def test_comoment_tensor_roundtrip_and_symmetry(managers):
         r_perm = fn(df.iloc[:, col_perm], **kw)
         assert r_base["lambda"][0] == pytest.approx(r_scaled["lambda"][0], abs=1e-12)
         assert r_base["lambda"][0] == pytest.approx(r_perm["lambda"][0], abs=1e-12)
+
+
+def test_public_alias_contracts_and_scalar_return_types(managers):
+    assert pa.sfm_cml is pa.capm_cml
+    assert pa.sfm_cml_slope is pa.capm_cml_slope
+    assert pa.sfm_epsilon is pa.capm_epsilon
+    assert pa.sfm_risk_premium is pa.capm_risk_premium
+    assert pa.sfm_sml_slope is pa.capm_sml_slope
+    assert pa.table_monthly_returns is pa.table_stats
+
+    ra = managers["HAM1"].dropna()
+    rb = managers["SP500 TR"].reindex(ra.index)
+    for val in (
+        pa.specific_risk(ra, rb),
+        pa.total_risk(ra, rb),
+        pa.capm_alpha(ra, rb),
+        pa.jensen_alpha(ra, rb),
+        pa.capm_cml(ra, rb),
+        pa.capm_epsilon(ra, rb),
+        pa.active_premium(ra, rb),
+        pa.up_down_ratios(ra, rb),
+        pa.modigliani(ra, rb),
+        pa.tracking_error(ra, rb),
+    ):
+        assert type(val) is float
+
+
+def test_weekly_and_monthly_contributions_conservation():
+    # Daily asset contributions with an intentional multi-week gap
+    idx = pd.bdate_range("2024-01-02", "2024-01-19").append(pd.bdate_range("2024-03-04", "2024-03-29"))
+    rng = np.random.default_rng(7)
+    contrib = pd.DataFrame(rng.normal(0.0005, 0.004, size=(len(idx), 2)), index=idx, columns=["A", "B"])
+
+    weekly = pa.to_weekly_contributions(contrib)
+    monthly = pa.to_monthly_contributions(contrib)
+
+    assert not weekly.empty
+    assert not monthly.empty
+    total_daily_wealth = float((1.0 + contrib.sum(axis=1)).prod())
+    assert float((1.0 + weekly["Portfolio Return"]).prod()) == pytest.approx(total_daily_wealth, rel=1e-12)
+    assert float((1.0 + monthly["Portfolio Return"]).prod()) == pytest.approx(total_daily_wealth, rel=1e-12)
+    np.testing.assert_allclose(weekly[["A", "B"]].sum(axis=1), weekly["Portfolio Return"], rtol=1e-12)
+    np.testing.assert_allclose(monthly[["A", "B"]].sum(axis=1), monthly["Portfolio Return"], rtol=1e-12)
+

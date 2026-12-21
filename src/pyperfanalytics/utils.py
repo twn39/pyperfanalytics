@@ -50,26 +50,32 @@ def centered_comoment(Ra: pd.Series, Rb: pd.Series, p1: int, p2: int, normalize:
 
 
 def co_variance(Ra: pd.Series, Rb: pd.Series) -> float:
+    r"""Calculate population covariance ``E[(Ra - E[Ra]) * (Rb - E[Rb])]``."""
     return centered_comoment(Ra, Rb, 1, 1)
 
 
 def co_skewness(Ra: pd.Series, Rb: pd.Series) -> float:
+    r"""Calculate population coskewness ``E[(Ra - E[Ra]) * (Rb - E[Rb])^2]``."""
     return centered_comoment(Ra, Rb, 1, 2)
 
 
 def co_kurtosis(Ra: pd.Series, Rb: pd.Series) -> float:
+    r"""Calculate population cokurtosis ``E[(Ra - E[Ra]) * (Rb - E[Rb])^3]``."""
     return centered_comoment(Ra, Rb, 1, 3)
 
 
 def beta_co_variance(Ra: pd.Series, Rb: pd.Series) -> float:
+    r"""Calculate systematic beta covariance ``CoVariance(Ra, Rb) / M2(Rb)``."""
     return centered_comoment(Ra, Rb, 1, 1, normalize=True)
 
 
 def beta_co_skewness(Ra: pd.Series, Rb: pd.Series) -> float:
+    r"""Calculate systematic beta coskewness ``CoSkewness(Ra, Rb) / M3(Rb)``."""
     return centered_comoment(Ra, Rb, 1, 2, normalize=True)
 
 
 def beta_co_kurtosis(Ra: pd.Series, Rb: pd.Series) -> float:
+    r"""Calculate systematic beta cokurtosis ``CoKurtosis(Ra, Rb) / M4(Rb)``."""
     return centered_comoment(Ra, Rb, 1, 3, normalize=True)
 
 
