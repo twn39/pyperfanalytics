@@ -1,6 +1,6 @@
 [project]
 name = "pyperfanalytics"
-version = "1.4.0"
+version = "1.4.1"
 description = "Python port of R PerformanceAnalytics package using pandas, numpy, and statsmodels"
 readme = "README.md"
 requires-python = ">=3.11,<3.16"
