@@ -5,6 +5,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from pyperfanalytics.capm import capm_beta_bear, capm_beta_bull
+from pyperfanalytics.core import _as_rf_series
 from pyperfanalytics.drawdowns import (
     drawdowns,
     find_drawdowns,
@@ -111,7 +113,8 @@ def table_annualized_returns(
     ann_std = std_dev_annualized(R, scale=scale)
 
     # Match R's label rounding: round(mean(Rf)*scale, 4)*100
-    rf_mean_ann = Rf.mean() * scale if isinstance(Rf, (pd.Series, pd.DataFrame)) else Rf * scale
+    rf_mean = float(_as_rf_series(Rf).mean()) if isinstance(Rf, (pd.Series, pd.DataFrame)) else float(Rf)
+    rf_mean_ann = rf_mean * scale
     # R uses base::round(mean(Rf)*scale, 4) * 100
     rf_label_val = float(np.round(rf_mean_ann, 4) * 100)
     # Format as string, stripping trailing zeros if they are after decimal
@@ -207,11 +210,8 @@ def table_capm(
             # Ann Alpha
             ann_alpha = (1 + alpha) ** scale - 1
 
-            # Beta+ / Beta- (Bull/Bear Beta)
-            # R's CAPM.beta.bull: returns from Ra where excess benchmark return > 0
-            # Reference: CAPM.beta.R calls getResults with xRa, xRb and subsets based on xRb
-            beta_plus = capm_beta(merged.iloc[:, 0][xRb > 0], merged.iloc[:, 1][xRb > 0], Rf)
-            beta_minus = capm_beta(merged.iloc[:, 0][xRb <= 0], merged.iloc[:, 1][xRb <= 0], Rf)
+            beta_plus = capm_beta_bull(merged.iloc[:, 0], merged.iloc[:, 1], Rf)
+            beta_minus = capm_beta_bear(merged.iloc[:, 0], merged.iloc[:, 1], Rf)
 
             te = tracking_error(merged.iloc[:, 0], merged.iloc[:, 1], scale=scale)
             ap = active_premium(merged.iloc[:, 0], merged.iloc[:, 1], scale=scale)
@@ -1427,8 +1427,10 @@ def table_rolling_periods(
         periods = [12, 36, 60]
     if funcs is None:
         funcs = ["mean", "sd"]
-    if funcs_names is None:
-        funcs_names = ["Average", "Std Dev"]
+        if funcs_names is None:
+            funcs_names = ["Average", "Std Dev"]
+    elif funcs_names is None:
+        funcs_names = [f if isinstance(f, str) else getattr(f, "__name__", str(f)) for f in funcs]
 
     if isinstance(R, pd.Series):
         r_df = R.to_frame()

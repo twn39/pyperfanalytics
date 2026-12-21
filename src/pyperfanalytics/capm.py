@@ -5,7 +5,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
-from pyperfanalytics.core import return_excess
+from pyperfanalytics.core import _as_rf_series, return_excess
 from pyperfanalytics.utils import _get_scale
 
 
@@ -224,7 +224,7 @@ def specific_risk(
             # This asymmetry exists in the original R package by design (different authors,
             # different conventions).  Both Python functions faithfully replicate their
             # respective R counterparts.
-            spec_risk = np.sqrt((epsilon**2).mean() - (epsilon.mean()) ** 2) * np.sqrt(scale)
+            spec_risk = float(epsilon.std(ddof=0)) * np.sqrt(scale)
             col_results.append(spec_risk)
         results.append(col_results)
 
@@ -305,9 +305,7 @@ def total_risk(
             spec_risk = specific_risk(a, b, Rf=Rf, scale=scale)
 
             # TotalRisk = sqrt(SystematicRisk^2 + SpecificRisk^2)
-            # Both sys_risk and spec_risk are already annualized and use sample SD (ddof=1)
-            # R's TotalRisk function has inconsistencies when Rf is a vector,
-            # but this implementation is logically consistent with SystematicRisk and SpecificRisk.
+            # sys_risk uses ddof=1 and spec_risk uses ddof=0, matching R PerformanceAnalytics.
             tot_risk = np.sqrt(sys_risk**2 + spec_risk**2)
             col_results.append(tot_risk)
         results.append(col_results)
@@ -395,8 +393,6 @@ def fama_beta(
         return float(res_df.iloc[0, 0])
     elif len(rb_cols) == 1:
         return res_df.iloc[0, :]
-    elif len(ra_cols) == 1:
-        return res_df.iloc[:, 0]
     else:
         return res_df
 
@@ -476,8 +472,6 @@ def systematic_risk(
         return float(res_df.iloc[0, 0])
     elif len(rb_cols) == 1:
         return res_df.iloc[0, :]
-    elif len(ra_cols) == 1:
-        return res_df.iloc[:, 0]
     else:
         return res_df
 
@@ -627,7 +621,7 @@ def jensen_alpha(
             # R's CAPM.jensenAlpha formula (since v2.1.0): result = Rp - Rf - beta * (Rpb - Rf)
             # where Rp, Rpb, and Rf are ALL correctly annualized.
             if isinstance(Rf, (pd.Series, pd.DataFrame)):
-                rf_s = Rf.loc[a.index].dropna()
+                rf_s = _as_rf_series(Rf).reindex(a.index).dropna()
                 if len(rf_s) > 0:
                     rf_val = float((1 + rf_s).prod() ** (scale / len(rf_s)) - 1)
                 else:
@@ -1052,27 +1046,9 @@ def capm_cml(
     Formula:
     CML_a = Rf + CML_Slope * std_dev(Ra)
     """
-    # Fetch periodic Sharpe Ratio slope of Rb
-    slope = capm_cml_slope(Rb, Rf=Rf)
-
-    # Standardize Rf to its periodic mean
-    if isinstance(Rf, pd.DataFrame):
-        rf_mean = float(Rf.iloc[:, 0].mean())
-    elif isinstance(Rf, pd.Series):
-        rf_mean = float(Rf.mean())
-    else:
-        rf_mean = float(Rf)
-
     # Standardize inputs
-    if isinstance(Ra, pd.Series):
-        ra_df = Ra.to_frame()
-    else:
-        ra_df = Ra
-
-    if isinstance(Rb, pd.Series):
-        rb_df = Rb.to_frame()
-    else:
-        rb_df = Rb
+    ra_df = Ra.to_frame() if isinstance(Ra, pd.Series) else Ra
+    rb_df = Rb.to_frame() if isinstance(Rb, pd.Series) else Rb
 
     ra_cols = ra_df.columns
     rb_cols = rb_df.columns
@@ -1081,26 +1057,31 @@ def capm_cml(
     for rb_col in rb_cols:
         col_results = []
         for ra_col in ra_cols:
-            # Align Ra and Rb
-            merged = pd.concat([ra_df[ra_col], rb_df[rb_col]], axis=1).dropna()
+            merged = pd.concat([ra_df[ra_col], rb_df[rb_col]], axis=1, sort=True).dropna()
             if merged.empty:
                 col_results.append(np.nan)
                 continue
 
-            a_std = merged.iloc[:, 0].std(ddof=1)
+            a = merged.iloc[:, 0]
+            b = merged.iloc[:, 1]
+            x_a = return_excess(a, Rf)
+            x_b = return_excess(b, Rf)
+            x_merged = pd.concat([x_a, x_b], axis=1, sort=True).dropna()
+            if x_merged.empty:
+                col_results.append(np.nan)
+                continue
 
-            # Retrieve slope for this specific Rb column
-            if isinstance(slope, pd.DataFrame):
-                sl = slope.loc[rb_col, ra_col] if ra_col in slope.columns else slope.iloc[0, 0]
-            elif isinstance(slope, pd.Series):
-                sl = slope[rb_col] if rb_col in slope.index else slope.iloc[0]
-            else:
-                sl = slope
+            xa_s = x_merged.iloc[:, 0]
+            xb_s = x_merged.iloc[:, 1]
+            xb_std = xb_s.std(ddof=1)
+            if xb_std == 0 or np.isnan(xb_std):
+                col_results.append(np.nan)
+                continue
 
-            # Retain periodic terms consistently
-            # CML = mean(Rf) + CML_Slope * std_dev(Ra)
-            cml_val = rf_mean + sl * a_std
-            col_results.append(cml_val)
+            sl = xb_s.mean() / xb_std
+            rf_mean = float((a.loc[x_merged.index] - xa_s).mean())
+            cml_val = rf_mean + sl * xa_s.std(ddof=1)
+            col_results.append(float(cml_val))
         results.append(col_results)
 
     res_df = pd.DataFrame(results, index=rb_cols, columns=ra_cols)
@@ -1203,17 +1184,16 @@ def capm_epsilon(
             beta = capm_beta(a, b, Rf=Rf)
             alpha_periodic = capm_alpha(a, b, Rf=Rf)
 
-            # Annualize Rf and alpha
+            # Annualize Rf geometrically (consistent with jensen_alpha) and alpha
             if isinstance(Rf, (pd.Series, pd.DataFrame)):
-                rf_s = Rf.loc[a.index].dropna()
+                rf_s = _as_rf_series(Rf).reindex(a.index).dropna()
                 if len(rf_s) > 0:
-                    rf_val_periodic = rf_s.mean()
+                    rf_ann = float((1 + rf_s).prod() ** (scale / len(rf_s)) - 1)
                 else:
-                    rf_val_periodic = 0.0
+                    rf_ann = 0.0
             else:
-                rf_val_periodic = float(Rf)
+                rf_ann = (1 + float(Rf)) ** scale - 1
 
-            rf_ann = (1 + rf_val_periodic) ** scale - 1
             alpha_ann = (1 + alpha_periodic) ** scale - 1
 
             epsilon = rp - (rf_ann + alpha_ann + beta * (rpb - rf_ann))

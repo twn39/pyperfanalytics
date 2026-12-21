@@ -93,31 +93,23 @@ def skewness(R: pd.Series | pd.DataFrame, method: str = "moment") -> float | pd.
         if n < 3:
             return np.nan
 
-        # PerformanceAnalytics specific:
-        # method="moment" is population skewness (centered)
-        # method="fisher" is raw fisher (NO centering)
-        # method="sample" is adjusted population skewness (centered)
+        vals = s.to_numpy(dtype=float)
+        if np.ptp(vals) == 0.0:
+            return np.nan
+        mean = float(np.mean(vals))
+        y = vals - mean
+        m2 = float(np.mean(y**2))
+        if m2 <= (np.finfo(np.float64).eps * mean) ** 2:
+            return np.nan
+        m3 = float(np.mean(y**3))
 
         if meth == "moment":
-            m2 = np.mean((s - s.mean()) ** 2)
-            m3 = np.mean((s - s.mean()) ** 3)
-            return m3 / (m2 ** (1.5))
+            return float(m3 / (m2 ** 1.5))
         elif meth == "fisher":
-            if n < 3:
-                return np.nan
-            y = s - s.mean()
-            return ((np.sqrt(n * (n - 1)) / (n - 2)) * np.mean(y**3)) / (np.mean(y**2) ** (1.5))
+            return float(((np.sqrt(n * (n - 1)) / (n - 2)) * m3) / (m2 ** 1.5))
         elif meth == "sample":
-            if n < 3:
-                return np.nan
-            m2 = np.mean((s - s.mean()) ** 2)
-            m3 = np.mean((s - s.mean()) ** 3)
-            # R's sample formula: n/((n-1)(n-2)) * sum( (x-mu)^3 / sd_pop^3 )
-            return (m3 / (m2 ** (1.5))) * n / ((n - 1) * (n - 2)) * n
-            # In R's skewness.R: sum((x-mean(x))^3/sqrt(var(x)*(n-1)/n)^3)*n/((n-1)*(n-2))
-            # sd_pop = sqrt(var(x)*(n-1)/n) = sqrt(m2)
-            # sum( (x-mu)^3 / m2^1.5 ) = n * m3 / m2^1.5
-            # So: (n * m3 / m2^1.5) * n / ((n-1)*(n-2))
+            # Matches R skewness.R: n/((n-1)(n-2)) * sum((x-mu)^3 / sd_pop^3)
+            return float((m3 / (m2 ** 1.5)) * n / ((n - 1) * (n - 2)) * n)
         else:
             raise ValueError(f"Unknown skewness method: {meth}")
 
@@ -144,35 +136,31 @@ def kurtosis(R: pd.Series | pd.DataFrame, method: str = "excess") -> float | pd.
     def _calc(s: pd.Series, meth: str) -> float:
         s = s.dropna()
         n = len(s)
-        # Kurtosis ideally needs 4 points. If less than 4, sample formulas break.
-        # We enforce a minimum of 4 points to be safe across methods.
         if n < 4:
             return np.nan
 
-        m2 = np.mean((s - s.mean()) ** 2)
-        m4 = np.mean((s - s.mean()) ** 4)
+        vals = s.to_numpy(dtype=float)
+        if np.ptp(vals) == 0.0:
+            return np.nan
+        mean = float(np.mean(vals))
+        y = vals - mean
+        m2 = float(np.mean(y**2))
+        if m2 <= (np.finfo(np.float64).eps * mean) ** 2:
+            return np.nan
+        m4 = float(np.mean(y**4))
 
         if meth == "moment":
-            return m4 / (m2**2)
+            return float(m4 / (m2**2))
         elif meth == "excess":
-            return (m4 / (m2**2)) - 3
+            return float((m4 / (m2**2)) - 3.0)
         elif meth == "fisher":
-            if n < 4:
-                return np.nan
-            return ((n + 1) * (n - 1) * ((m4 / m2**2) - (3 * (n - 1)) / (n + 1))) / ((n - 2) * (n - 3))
+            return float(((n + 1) * (n - 1) * ((m4 / m2**2) - (3 * (n - 1)) / (n + 1))) / ((n - 2) * (n - 3)))
         elif meth == "sample":
-            if n < 4:
-                return np.nan
-            # In R: sum((x-mean(x))^4/var(x)^2)*n*(n+1)/((n-1)*(n-2)*(n-3))
-            # var(x) = m2 * n / (n-1)
-            # sum((x-mu)^4) = n * m4
-            var_x = s.var(ddof=1)
-            return (n * m4 / var_x**2) * n * (n + 1) / ((n - 1) * (n - 2) * (n - 3))
+            var_x = float(s.var(ddof=1))
+            return float((n * m4 / var_x**2) * n * (n + 1) / ((n - 1) * (n - 2) * (n - 3)))
         elif meth == "sample_excess":
-            if n < 4:
-                return np.nan
             k = _calc(s, "sample")
-            return k - 3.0 * (n - 1) ** 2 / ((n - 2) * (n - 3))
+            return float(k - 3.0 * (n - 1) ** 2 / ((n - 2) * (n - 3)))
         else:
             raise ValueError(f"Unknown kurtosis method: {meth}")
 

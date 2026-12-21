@@ -104,7 +104,8 @@ def var_historical(
     pct_contrib = contrib / contrib.sum() if contrib.sum() != 0 else np.zeros_like(contrib)
 
     if portfolio_method == "marginal":
-        return pd.Series(contrib / w, index=R.columns, name="marginal_hVaR")
+        marginal = np.divide(contrib, w, out=np.zeros_like(contrib, dtype=float), where=w != 0)
+        return pd.Series(marginal, index=R.columns, name="marginal_hVaR")
     else:
         return {
             "hVaR": hvar,
@@ -121,6 +122,12 @@ def var_gaussian(
 ) -> Any:
     r"""
     Calculate Gaussian (Parametric) Value at Risk (VaR), with optional portfolio decomposition.
+
+    Notes
+    -----
+    Unweighted single-series estimates use population variance (``ddof=0``),
+    whereas weighted portfolio paths use sample covariance (``ddof=1``),
+    matching R ``PerformanceAnalytics``.
     """
     w = _verify_portfolio_args(R, weights, portfolio_method)
     alpha = 1 - p if p >= 0.5 else p
@@ -312,7 +319,9 @@ def es_historical(
 
     Rp = R @ w
     hvar = -np.percentile(Rp.dropna(), alpha * 100)
-    exceed_mask = Rp <= -hvar
+    exceed_mask = Rp < -hvar
+    if not exceed_mask.any():
+        exceed_mask = Rp <= -hvar
     if not exceed_mask.any():
         exceed_mask = pd.Series(True, index=Rp.index)
 
@@ -325,7 +334,8 @@ def es_historical(
     pct_contrib = contrib / total_ES if total_ES != 0 else np.zeros_like(contrib)
 
     if portfolio_method == "marginal":
-        return pd.Series(contrib / w, index=R.columns, name="marginal_hES")
+        marginal = np.divide(contrib, w, out=np.zeros_like(contrib, dtype=float), where=w != 0)
+        return pd.Series(marginal, index=R.columns, name="marginal_hES")
     else:
         return {
             "hES": total_ES,
@@ -352,6 +362,12 @@ def es_gaussian(
 ) -> Any:
     r"""
     Calculate Gaussian Expected Shortfall (Conditional VaR), with optional portfolio decomposition.
+
+    Notes
+    -----
+    Unweighted single-series estimates use population variance (``ddof=0``),
+    whereas weighted portfolio paths use sample covariance (``ddof=1``),
+    matching R ``PerformanceAnalytics``.
     """
     from scipy.stats import norm
 
@@ -964,6 +980,7 @@ def cdar_beta(
             sum_dd_R = 0.0
             from_a = dd_rm_aligned["from"] - 1
             trough_a = dd_rm_aligned["trough"] - 1
+            arith_wealth = None if geometric else (1.0 + a.cumsum())
 
             for idx in indices_a:
                 start = from_a[idx]
@@ -972,7 +989,9 @@ def cdar_beta(
                 if geometric:
                     cumul_r = (1 + temp_r).prod() - 1
                 else:
-                    cumul_r = temp_r.sum()
+                    assert arith_wealth is not None
+                    w_prev = float(arith_wealth.iloc[start - 1]) if start > 0 else 1.0
+                    cumul_r = float(temp_r.sum()) / w_prev if w_prev != 0.0 else float(temp_r.sum())
                 sum_dd_R += cumul_r
 
             beta_dd = sum_dd_R / (len(indices_a) * cdd_val)
@@ -1072,8 +1091,8 @@ def cdar_alpha(
             # measure of compound growth over the sample period.
             # R uses (1+mean(R))^12-1 which hard-codes monthly frequency AND applies
             # an arithmetic-mean approximation; we correct both issues here.
-            rm_exp = return_annualized(b, scale=scale, geometric=True)
-            ra_exp = return_annualized(a, scale=scale, geometric=True)
+            rm_exp = return_annualized(b, scale=scale, geometric=geometric)
+            ra_exp = return_annualized(a, scale=scale, geometric=geometric)
 
             if isinstance(beta, pd.DataFrame):
                 b_val = float(beta.loc[rb_col, ra_col])  # type: ignore[arg-type]

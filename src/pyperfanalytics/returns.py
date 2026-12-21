@@ -38,6 +38,7 @@ from pyperfanalytics.capm import (  # noqa: F401
 # Backward-compatibility re-exports from pyperfanalytics.core
 # ---------------------------------------------------------------------------
 from pyperfanalytics.core import (  # noqa: E402 F401
+    _as_rf_series,
     downside_deviation,
     downside_frequency,
     downside_potential,
@@ -182,10 +183,20 @@ def sharpe_ratio(
         else:
             return _safe_ratio(ret, xR.std())
     elif FUN == "VaR":
+        if annualize:
+            raise ValueError(
+                "Annualized Sharpe ratio is not supported for FUN='VaR' because "
+                "Cornish-Fisher VaR does not scale with sqrt(scale)."
+            )
         # Default VaR in PA's SharpeRatio is 'modified'
         risk = var_modified(xR, p=p)
         return _safe_ratio(ret, risk)
     elif FUN == "ES":
+        if annualize:
+            raise ValueError(
+                "Annualized Sharpe ratio is not supported for FUN='ES' because "
+                "Cornish-Fisher ES does not scale with sqrt(scale)."
+            )
         risk = es_modified(xR, p=p)
         return _safe_ratio(ret, risk)
     elif FUN == "SemiSD":
@@ -195,7 +206,11 @@ def sharpe_ratio(
         else:
             risk = downside_deviation(xR, MAR=float(xR.dropna().mean()), method="full")
 
-        return _safe_ratio(ret, risk * np.sqrt(2))
+        denom = risk * np.sqrt(2)
+        if annualize:
+            assert scale is not None
+            denom = denom * np.sqrt(scale)
+        return _safe_ratio(ret, denom)
     else:
         raise NotImplementedError(f"Function {FUN} not yet implemented.")
 
@@ -367,12 +382,36 @@ def treynor_ratio(
     if scale is None:
         scale = _get_scale(Ra)
 
-    xRa = return_excess(Ra, Rf)
-    ann_return = return_annualized(xRa, scale=scale, geometric=True)
-    beta = capm_beta(Ra, Rb, Rf)
+    ra_df = Ra.to_frame() if isinstance(Ra, pd.Series) else Ra
+    rb_df = Rb.to_frame() if isinstance(Rb, pd.Series) else Rb
+    xRa_df = return_excess(ra_df, Rf)
+    xRb_df = return_excess(rb_df, Rf)
 
-    # Division handles Series/DataFrame alignment and guards scalar zero beta
-    return _safe_ratio(ann_return, beta)
+    results = []
+    for rb_col in xRb_df.columns:
+        col_results = []
+        for ra_col in xRa_df.columns:
+            merged = pd.concat([xRa_df[ra_col], xRb_df[rb_col]], axis=1, sort=True).dropna()
+            if merged.empty:
+                col_results.append(np.nan)
+                continue
+            xa_s = merged.iloc[:, 0]
+            xb_s = merged.iloc[:, 1]
+            ann_ret = return_annualized(xa_s, scale=scale, geometric=True)
+            beta_val = capm_beta(xa_s, xb_s)
+            assert isinstance(beta_val, (int, float, np.floating))
+            b_float = float(beta_val)
+            ratio = _safe_ratio(ann_ret, b_float)
+            assert isinstance(ratio, (int, float, np.floating))
+            col_results.append(float(ratio))
+        results.append(col_results)
+
+    res_df = pd.DataFrame(results, index=xRb_df.columns, columns=xRa_df.columns)
+    if len(xRa_df.columns) == 1 and len(xRb_df.columns) == 1:
+        return float(res_df.iloc[0, 0])
+    if len(xRb_df.columns) == 1:
+        return res_df.iloc[0]
+    return res_df
 
 
 def calmar_ratio(R: pd.Series | pd.DataFrame, scale: int | None = None, geometric: bool = True) -> float | pd.Series:
@@ -547,14 +586,17 @@ def kelly_ratio(
     xR = return_excess(R, Rf)
 
     def _calc(s: pd.Series, sr: pd.Series, meth: str) -> float:
-        s = s.dropna()
-        sr = sr.dropna()
-        if len(s) == 0 or len(sr) == 0:
+        merged = pd.concat([s, sr], axis=1, sort=True).dropna()
+        if merged.empty:
             return np.nan
 
-        # R code: mean(xR) / StdDev(R)^2
-        # StdDev(R) in PA is sample SD (ddof=1)
-        kr = s.mean() / (sr.std(ddof=1) ** 2)
+        s_aligned = merged.iloc[:, 0]
+        sr_aligned = merged.iloc[:, 1]
+        var_r = float(sr_aligned.std(ddof=1) ** 2)
+        if var_r == 0.0 or np.isnan(var_r):
+            return np.nan
+
+        kr = float(s_aligned.mean()) / var_r
         if meth == "half":
             kr = kr / 2
         return kr
@@ -679,9 +721,9 @@ def martin_ratio(
     ui = ulcer_index(R)
 
     if isinstance(Rf, (pd.Series, pd.DataFrame)):
-        rf_val = Rf.mean()
+        rf_val = float(_as_rf_series(Rf).mean())
     else:
-        rf_val = Rf
+        rf_val = float(Rf)
 
     # Annualize the periodic Rf so both terms in the numerator share the same
     # time unit.  (1 + rf_periodic)^scale - 1 gives the equivalent annual rate.
@@ -742,9 +784,9 @@ def pain_ratio(
     pi = pain_index(R)
 
     if isinstance(Rf, (pd.Series, pd.DataFrame)):
-        rf_val = Rf.mean()
+        rf_val = float(_as_rf_series(Rf).mean())
     else:
-        rf_val = Rf
+        rf_val = float(Rf)
 
     # Annualize the periodic Rf so both terms in the numerator share the same
     # time unit.  (1 + rf_periodic)^scale - 1 gives the equivalent annual rate.
@@ -871,15 +913,13 @@ def burke_ratio(
         in_drawdown = False
         start_idx = 0
 
-        # R's implementation starts from index 2 (1-based), which is index 1 (0-based)
-        for i in range(1, len(s_vals)):
+        for i in range(len(s_vals)):
             if s_vals[i] < 0:
                 if not in_drawdown:
                     start_idx = i
                     in_drawdown = True
             else:
                 if in_drawdown:
-                    # Corrected: no *0.01 scaling bug for decimal returns
                     segment = s_vals[start_idx:i]
                     dd = np.prod(1 + segment) - 1
                     drawdowns.append(dd)
@@ -892,43 +932,40 @@ def burke_ratio(
 
         return np.array(drawdowns)
 
-    def _calc(s: pd.Series, rf_val: float) -> float:
+    def _calc(s: pd.Series, rf_ann: float) -> float:
         s = s.dropna()
         n = len(s)
         if n == 0:
             return np.nan
 
-        # Annualized return
         rp = return_annualized(s, scale=scale, geometric=True)
 
-        # Burke drawdown events
         drawdowns = _get_burke_drawdowns(s)
         d = len(drawdowns)
 
         if d == 0:
             return np.nan
 
-        # Paper-correct denominator: sqrt(sum(D²) / d) = sqrt(mean(D²)) = RMS of drawdowns
-        # This matches Burke (1994) original definition.
-        # Note: R uses sqrt(sum(D²)) without dividing by d, which deviates from the paper.
+        # Paper-correct denominator (Burke 1994): RMS of drawdowns sqrt(sum(D²)/d)
         denom = np.sqrt(np.sum(drawdowns**2) / d)
         if denom == 0:
             return np.nan
 
-        ratio = (rp - rf_val) / denom
+        ratio = (rp - rf_ann) / denom
         if modified:
             ratio *= np.sqrt(n)
         return float(ratio)
 
     if isinstance(Rf, (pd.Series, pd.DataFrame)):
-        rf_mean = Rf.mean()
+        rf_periodic = float(_as_rf_series(Rf).mean())
     else:
-        rf_mean = Rf
+        rf_periodic = float(Rf)
+    rf_ann_val = (1 + rf_periodic) ** scale - 1
 
     if isinstance(R, pd.DataFrame):
-        return R.apply(_calc, rf_val=rf_mean)
+        return R.apply(_calc, rf_ann=rf_ann_val)
     else:
-        return _calc(R, rf_mean) # type: ignore
+        return _calc(R, rf_ann_val)
 
 
 def modigliani(
@@ -1172,47 +1209,42 @@ def m_squared_excess(
     if scale is None:
         scale = _get_scale(Ra)
 
-    m2 = m_squared(Ra, Rb, Rf=Rf, scale=scale)
+    ra_df = Ra.to_frame() if isinstance(Ra, pd.Series) else Ra
+    rb_df = Rb.to_frame() if isinstance(Rb, pd.Series) else Rb
 
-    if isinstance(Rb, pd.Series):
-        rb_df = Rb.to_frame()
-    else:
-        rb_df = Rb
-
-    # Calculate Rbp for each benchmark
-    rbp = rb_df.apply(lambda x: return_annualized(x.dropna(), scale=scale))
-
-    if isinstance(m2, float):
-        m2_val = m2
-        rbp_val = float(rbp.iloc[0])
-        if method == "geometric":
-            return (1 + m2_val) / (1 + rbp_val) - 1
-        else:
-            return m2_val - rbp_val
-
-    # Complex case: align M2 (which is DataFrame or Series) with Rbp
-    if isinstance(m2, pd.Series):
-        if len(rb_df.columns) == 1:
-            rbp_val = float(rbp.iloc[0])
+    results = []
+    for rb_col in rb_df.columns:
+        col_results = []
+        for ra_col in ra_df.columns:
+            ra_s = ra_df[ra_col]
+            rb_s = rb_df[rb_col]
+            if ra_s.isna().any() or rb_s.isna().any():
+                col_results.append(np.nan)
+                continue
+            merged = pd.concat([ra_s, rb_s], axis=1, sort=True).dropna()
+            if merged.empty:
+                col_results.append(np.nan)
+                continue
+            a = merged.iloc[:, 0]
+            b = merged.iloc[:, 1]
+            m2_raw = m_squared(a, b, Rf=Rf, scale=scale)
+            assert isinstance(m2_raw, (int, float, np.floating))
+            m2_val = float(m2_raw)
+            rbp_val = float(return_annualized(b, scale=scale))
             if method == "geometric":
-                return (1 + m2) / (1 + rbp_val) - 1
-            return m2 - rbp_val
-        rbp_aligned = rbp.reindex(m2.index)
-        if method == "geometric":
-            return (1 + m2) / (1 + rbp_aligned) - 1
-        return m2 - rbp_aligned
-
-    if isinstance(m2, pd.DataFrame):
-        res = m2.copy()
-        for rb_col in res.index:
-            rbp_val = float(rbp[rb_col])
-            if method == "geometric":
-                res.loc[rb_col] = (1 + res.loc[rb_col]) / (1 + rbp_val) - 1
+                col_results.append((1 + m2_val) / (1 + rbp_val) - 1)
             else:
-                res.loc[rb_col] = res.loc[rb_col] - rbp_val
-        return res
+                col_results.append(m2_val - rbp_val)
+        results.append(col_results)
 
-    return float(np.nan)
+    res_df = pd.DataFrame(results, index=rb_df.columns, columns=ra_df.columns)
+    if len(ra_df.columns) == 1 and len(rb_df.columns) == 1:
+        return float(res_df.iloc[0, 0])
+    if len(rb_df.columns) == 1:
+        return res_df.iloc[0]
+    if len(ra_df.columns) == 1:
+        return res_df.iloc[:, 0]
+    return res_df
 
 
 def net_selectivity(
@@ -1522,12 +1554,13 @@ def d_ratio(R: pd.Series | pd.DataFrame) -> float | pd.Series:
 
 
 def rachev_ratio(
-    R: pd.Series | pd.DataFrame, alpha: float = 0.1, beta: float = 0.1, rf: float = 0.0
+    R: pd.Series | pd.DataFrame, alpha: float = 0.1, beta: float = 0.1, rf: float | pd.Series | pd.DataFrame = 0.0
 ) -> float | pd.Series:
     r"""
     Calculate Rachev Ratio.
-    ETL(upper, beta) / ETL(lower, alpha).
+    ETL(upper, beta) / ETL(lower, alpha) on excess returns R - rf.
     r"""
+    xR = return_excess(R, rf)
 
     def _calc(s: pd.Series, a: float, b: float) -> float:
         s = s.dropna()
@@ -1535,27 +1568,24 @@ def rachev_ratio(
         if n == 0:
             return np.nan
 
-        # Lower ETL (ES)
-        # R code: quantile.lower <- quantile(data, alpha)
-        # ES.lower <- -mean(data[data <= quantile.lower])
         q_lower = np.percentile(s, a * 100)
-        es_lower = -s[s <= q_lower].mean()
+        es_lower = float(-s[s <= q_lower].mean())
+        if es_lower == 0.0 or np.isnan(es_lower):
+            return np.nan
 
-        # Upper ETL
-        # R code: n.upper <- floor((1-beta)*length(data))
-        # quantile.upper <- sorted.returns[n.upper]
-        # ES.upper <- mean(data[data >= quantile.upper])
         n_upper = int(np.floor((1 - b) * n))
-        sorted_s = np.sort(s.values)
+        if n_upper <= 0:
+            return np.nan
+        sorted_s = np.sort(s.to_numpy(dtype=float))
         q_upper = sorted_s[n_upper - 1]
-        es_upper = s[s >= q_upper].mean()
+        es_upper = float(s[s >= q_upper].mean())
 
         return es_upper / es_lower
 
-    if isinstance(R, pd.DataFrame):
-        return R.apply(_calc, a=alpha, b=beta)
+    if isinstance(xR, pd.DataFrame):
+        return xR.apply(_calc, a=alpha, b=beta)
     else:
-        return _calc(R, alpha, beta)
+        return _calc(xR, alpha, beta)
 
 
 def prospect_ratio(R: pd.Series | pd.DataFrame, MAR: float = 0.0) -> float | pd.Series:
@@ -1742,16 +1772,19 @@ def hurst_index(R: pd.Series | pd.DataFrame) -> float | pd.Series:
         if n < 2:
             return np.nan
 
-        # Demean the returns
-        s_demean = s - s.mean()
-        # Compute cumulative sum of demeaned returns
-        z = s_demean.cumsum()
+        vals = s.to_numpy(dtype=float)
+        if np.ptp(vals) == 0.0:
+            return np.nan
+        mean = float(np.mean(vals))
+        std = float(s.std(ddof=1))
+        if std <= np.finfo(np.float64).eps * abs(mean):
+            return np.nan
 
-        # Rescaled Range
-        m = (z.max() - z.min()) / s.std(ddof=1)
+        z = np.cumsum(vals - mean)
+        m = (float(np.max(z)) - float(np.min(z))) / std
         if m <= 0:
             return np.nan
-        return np.log(m) / np.log(n)
+        return float(np.log(m) / np.log(n))
 
     if isinstance(R, pd.DataFrame):
         return R.apply(_calc)
@@ -1798,11 +1831,13 @@ def to_period_contributions(Contributions: pd.Series | pd.DataFrame, period: str
         # R code: sum(wgt.contrib[span] / rep(head(lag.cum.ret[span],1), NCOL(wgt.contrib)))
         # For each period, we divide by the wealth index at the start of that period.
 
-        def _aggregate(group):
+        rows = {}
+        for dt, group in wgt_contrib.groupby(pd.Grouper(freq=freq)):
+            if group.empty:
+                continue
             first_lag = lag_cum_ret.loc[group.index[0]]
-            return group.sum() / first_lag
-
-        res = wgt_contrib.groupby(pd.Grouper(freq=freq)).apply(_aggregate)
+            rows[dt] = group.sum() / first_lag
+        res = pd.DataFrame.from_dict(rows, orient="index") if rows else pd.DataFrame(columns=wgt_contrib.columns)
 
     # Add Portfolio Return column
     res["Portfolio Return"] = res.sum(axis=1)
@@ -1876,6 +1911,7 @@ def _portfolio_geometric_kernel(
 def _portfolio_arithmetic_kernel(
     ret_arr: np.ndarray,
     segments: list[tuple[int, int, np.ndarray]],
+    cost_arr: np.ndarray,
     need_contrib: bool,
     need_verbose: bool,
 ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None, np.ndarray | None]:
@@ -1884,16 +1920,24 @@ def _portfolio_arithmetic_kernel(
     bop_w = np.zeros((n_obs, n_cols), dtype=float)
     eop_w = np.zeros((n_obs, n_cols), dtype=float)
     contrib = np.zeros((n_obs, n_cols), dtype=float)
+    has_cost = bool(np.any(cost_arr != 0.0))
     k = 0
 
     for start, end, w_vec in segments:
         if start >= end:
             continue
         for j in range(start, end):
-            bop_w[k] = w_vec if j == start else eop_w[k - 1]
-            contrib[k] = ret_arr[j] * bop_w[k]
-            denom = float(np.sum(contrib[k] + bop_w[k]))
-            eop_w[k] = (contrib[k] + bop_w[k]) / denom if denom != 0.0 else 0.0
+            cost_drag = np.zeros(n_cols, dtype=float)
+            if j == start:
+                if has_cost and k > 0:
+                    cost_drag = np.abs(w_vec - eop_w[k - 1]) * cost_arr
+                bop_w[k] = w_vec
+            else:
+                bop_w[k] = eop_w[k - 1]
+            contrib[k] = ret_arr[j] * bop_w[k] - cost_drag
+            gross_eop = bop_w[k] * (1.0 + ret_arr[j])
+            denom = float(np.sum(gross_eop))
+            eop_w[k] = gross_eop / denom if denom != 0.0 else 0.0
             out_ret[k] = float(np.sum(contrib[k]))
             k += 1
 
@@ -2134,8 +2178,8 @@ def return_portfolio(
     cols = list(r_df.columns)
     ret_arr = r_df.to_numpy(dtype=float)
 
-    # Align with R Return.portfolio.geometric: add Residual column if weights don't sum to 1
-    if geometric and segments:
+    # Add Residual cash column if weights don't sum to 1 (both geometric and arithmetic)
+    if segments:
         w_sums = np.array([float(np.sum(w)) for _, _, w in segments])
         if not np.allclose(w_sums, 1.0, atol=1e-8):
             warnings.warn(
@@ -2181,7 +2225,7 @@ def return_portfolio(
         return result_s
 
     out_ret_full, contrib_full, bop_w_full, eop_w_full = _portfolio_arithmetic_kernel(
-        ret_arr, segments, contribution, verbose
+        ret_arr, segments, cost_arr, contribution, verbose
     )
     ret_s = pd.Series(out_ret_full[:active_len], index=out_idx, name="portfolio.returns")
     result_s = (ret_s.cumsum() + 1.0).rename("portfolio.wealthindex") if wealth_index else ret_s
@@ -2221,15 +2265,14 @@ def return_relative(
     Ra_df = Ra.to_frame(name=Ra.name if Ra.name is not None else "Ra") if isinstance(Ra, pd.Series) else Ra
     Rb_df = Rb.to_frame(name=Rb.name if Rb.name is not None else "Rb") if isinstance(Rb, pd.Series) else Rb
 
-    # Fast Path: 无缺失值时采用矩阵乘法广播 (速度提升数十倍)
     if not Ra_df.isna().any().any() and not Rb_df.isna().any().any():
-        cum_a = (1.0 + Ra_df).cumprod()
-        cum_b = (1.0 + Rb_df).cumprod()
+        common_idx = Ra_df.index.intersection(Rb_df.index)
+        cum_a = (1.0 + Ra_df.loc[common_idx]).cumprod()
+        cum_b = (1.0 + Rb_df.loc[common_idx]).cumprod()
         results = {}
-        for col_b in cum_b.columns:
-            temp = cum_a.div(cum_b[col_b], axis=0)
-            for col_a in cum_a.columns:
-                results[f"{col_a}/{col_b}"] = temp[col_a]
+        for col_a in cum_a.columns:
+            for col_b in cum_b.columns:
+                results[f"{col_a}/{col_b}"] = cum_a[col_a] / cum_b[col_b]
         res_df = pd.DataFrame(results)
         if is_both_series:
             out_s = res_df.iloc[:, 0]

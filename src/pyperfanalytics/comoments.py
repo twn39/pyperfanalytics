@@ -189,6 +189,7 @@ def _calc_CM2_CC(Xc, M11, M22, rcoef, T_obs, N_assets):
 
 
 def _calc_M3_CCoefficients(Xc, margvars, margkurts, m21, m22, T_obs, N_assets):
+    # Upstream R 2.1.0 parity: averages m21[ii, jj] over ii < jj only (column-order sensitive).
     P = N_assets
     p = float(P)
 
@@ -1089,6 +1090,7 @@ def _calc_CM4_1F(Xc, Xc2, fc, fvar, fskew, fkurt, M11, M21, M22, M31, T_obs, N_a
                         temp_kurt = (
                             S314
                             - M31[ll, ii] * fkurt
+                            # Upstream R 2.1.0 parity: uses fkurt instead of fskew (dimension r^9 vs r^8).
                             - 4.0 * S311 * fkurt
                             + 4.0 * fskew * (3.0 * M21[ll, ii] * covXf[ii] + M21[ii, ii] * covXf[ll])
                         )
@@ -1584,6 +1586,7 @@ def _calc_CM4_CC(Xc, Xc2, m11, m21, m22, m31, m32, m33, m41, r3, r5, r6, r7, mar
                             S91 / T_obs
                             - m31[ll, ii] * marg6s[ii]
                             - 3.0 * m21[ll, ii] * marg7s[ii]
+                            # Upstream R 2.1.0 parity: uses S62 (dimension r^11 vs r^10).
                             - m21[ii, ii] * S62 / T_obs
                             - 6.0 * m41[ii, ii] * m41[ll, ii]
                             + 18.0 * m41[ii, ii] * m21[ll, ii] * m11[ii, ii]
@@ -2003,6 +2006,7 @@ def _calc_M4_MFresid(Stransf, epsvars, N_assets):
 
 
 def _calc_M4_CCoefficients(Xc, margvars, margkurts, marg6s, m22, m31, T_obs, N_assets):
+    # Upstream R 2.1.0 parity: averages asymmetric m31/m211 over ordered pairs/triples only.
     P = N_assets
     r3 = 0.0
     r5 = 0.0
@@ -2036,6 +2040,7 @@ def _calc_M4_CCoefficients(Xc, margvars, margkurts, marg6s, m22, m31, T_obs, N_a
 
 
 def _calc_M4_CC(margvars, margkurts, marg6s, r3, r5, r6, r7, N_assets):
+    # Upstream R 2.1.0 parity: (i,i,k,l) terms use margvars (r^2) rather than margkurts (r^4).
     P = N_assets
     vec = []
     for ii in range(P):

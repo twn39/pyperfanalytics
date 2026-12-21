@@ -107,6 +107,12 @@ def return_excess(
 ) -> pd.Series | pd.DataFrame: ...
 
 
+def _as_rf_series(Rf: pd.Series | pd.DataFrame) -> pd.Series:
+    if isinstance(Rf, pd.DataFrame):
+        return Rf.iloc[:, 0]
+    return Rf
+
+
 def return_excess(
     R: pd.Series | pd.DataFrame,
     Rf: float | pd.Series | pd.DataFrame = 0.0,
@@ -120,27 +126,16 @@ def return_excess(
     spans a wider date range than *R*.
     r"""
     if isinstance(Rf, (pd.Series, pd.DataFrame)):
-        # Merge to get a common index; Rf dates outside R are ignored after alignment.
-        combined = pd.concat([R, Rf], axis=1, sort=False)
-        rf_cols = Rf.columns if isinstance(Rf, pd.DataFrame) else [Rf.name]
-        # Forward-fill Rf gaps (matches R's na.locf behaviour)
-        combined[rf_cols] = combined[rf_cols].ffill()
-
-        if len(rf_cols) == 1:
-            # Single Rf column: pandas aligns by index automatically
-            res = R.sub(combined[rf_cols[0]], axis=0)
-        else:
-            # Multiple Rf columns: align to R's index BEFORE converting to
-            # a plain NumPy array so row counts always match, even when Rf
-            # extends beyond R's date range.
-            rf_aligned = combined.loc[R.index, rf_cols]
+        common_idx = R.index.union(Rf.index)
+        rf_aligned = Rf.reindex(common_idx).ffill().reindex(R.index)
+        if isinstance(rf_aligned, pd.DataFrame):
+            if rf_aligned.shape[1] == 1:
+                rf_s = rf_aligned.iloc[:, 0]
+                return R.sub(rf_s, axis=0) if isinstance(R, pd.DataFrame) else R.sub(rf_s)
             if isinstance(R, pd.DataFrame):
-                res = R.sub(rf_aligned.values, axis=0)
-            else:
-                res = R - rf_aligned.iloc[:, 0]
-
-        # Return only rows present in the original R
-        return res.loc[R.index] if isinstance(R, pd.DataFrame) else res[R.index]
+                return R.sub(rf_aligned.to_numpy(), axis=0)
+            return R.sub(rf_aligned.iloc[:, 0])
+        return R.sub(rf_aligned, axis=0) if isinstance(R, pd.DataFrame) else R.sub(rf_aligned)
 
     return R - Rf
 
@@ -583,7 +578,7 @@ def volatility_skewness(
     MAR : float, optional
         Minimum Acceptable Return.  Default is 0.0.
     stat : str, optional
-        ``"volatility"`` (risk/risk), ``"variance"`` (var/var), or
+        ``"volatility"`` (var/var), ``"variability"`` (risk/risk), or
         ``"potential"`` (potential/potential).  Default is ``"volatility"``.
 
     Returns
@@ -687,6 +682,8 @@ def level_calculate(
     r"""
     Calculate asset level or cumulative wealth index from return series.
     """
+    if method == "diff":
+        method = "difference"
     if method not in ["discrete", "log", "difference"]:
         raise ValueError("method must be one of 'discrete', 'log', 'difference'")
 
@@ -695,7 +692,9 @@ def level_calculate(
 
     def _preprocess(df_or_series):
         data = df_or_series.copy()
-        has_nan_first_row = data.iloc[0].isna().any() if isinstance(data, pd.DataFrame) else pd.isna(data.iloc[0])
+        has_nan_first_row = (
+            bool(data.iloc[0].isna().all()) if isinstance(data, pd.DataFrame) else bool(pd.isna(data.iloc[0]))
+        )
 
         if not has_nan_first_row:
             idx = data.index
