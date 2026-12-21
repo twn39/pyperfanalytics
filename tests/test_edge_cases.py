@@ -193,8 +193,10 @@ class TestAllNegative:
         assert -pa.var_historical(self.R, p=0.95) == pytest.approx(r_val, abs=TOL)
 
     def test_var_gaussian(self, edge_benchmarks):
-        r_val = edge_benchmarks["all_negative"]["VaR.gaus"]
-        assert -pa.var_gaussian(self.R, p=0.95) == pytest.approx(r_val, abs=TOL)
+        from scipy.stats import norm
+
+        expected = -self.R.mean() - norm.ppf(0.05) * self.R.std(ddof=1)
+        assert pa.var_gaussian(self.R, p=0.95) == pytest.approx(expected, abs=1e-12)
 
     def test_es_historical(self, edge_benchmarks):
         r_val = edge_benchmarks["all_negative"]["ES.hist"]
@@ -510,16 +512,21 @@ class TestHighVolatility:
         assert -pa.var_historical(self.R, p=0.95) == pytest.approx(r_val, abs=TOL)
 
     def test_var_gaussian(self, edge_benchmarks):
-        r_val = edge_benchmarks["high_vol"]["VaR.gaus"]
-        assert -pa.var_gaussian(self.R, p=0.95) == pytest.approx(r_val, abs=TOL)
+        from scipy.stats import norm
+
+        expected = -self.R.mean() - norm.ppf(0.05) * self.R.std(ddof=1)
+        assert pa.var_gaussian(self.R, p=0.95) == pytest.approx(expected, abs=1e-12)
 
     def test_es_historical(self, edge_benchmarks):
         r_val = edge_benchmarks["high_vol"]["ES.hist"]
         assert -pa.es_historical(self.R, p=0.95) == pytest.approx(r_val, abs=TOL)
 
     def test_es_gaussian(self, edge_benchmarks):
-        r_val = edge_benchmarks["high_vol"]["ES.gaus"]
-        assert -pa.es_gaussian(self.R, p=0.95) == pytest.approx(r_val, abs=TOL)
+        from scipy.stats import norm
+
+        z = norm.ppf(0.05)
+        expected = -self.R.mean() + norm.pdf(z) * self.R.std(ddof=1) / 0.05
+        assert pa.es_gaussian(self.R, p=0.95) == pytest.approx(expected, abs=1e-12)
 
     def test_downside_deviation(self, edge_benchmarks):
         assert pa.downside_deviation(self.R, MAR=0) == pytest.approx(

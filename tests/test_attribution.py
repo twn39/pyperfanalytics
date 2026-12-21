@@ -9,33 +9,27 @@ def test_risk_decomposition(managers_data):
     ham1 = managers_data["HAM1"]
     sp500 = managers_data["SP500 TR"]
 
-    # R Benchmarks
-    # SpecificRisk: 0.06643962
-    # SystematicRisk: 0.05860128
-
     spec = specific_risk(ham1, sp500)
     sys = systematic_risk(ham1, sp500)
     tot = total_risk(ham1, sp500)
 
-    assert spec == pytest.approx(0.06643962, abs=1e-6)
+    # Sample SD (ddof=1) for both specific and systematic risk yields exact orthogonal decomposition
+    n = len(ham1.dropna())
+    assert spec == pytest.approx(0.06643962 * np.sqrt(n / (n - 1)), abs=1e-6)
     assert sys == pytest.approx(0.05860128, abs=1e-6)
-    # total_risk should be sqrt(spec^2 + sys^2)
-    assert tot == pytest.approx(np.sqrt(spec**2 + sys**2), abs=1e-6)
+    assert tot == pytest.approx(np.sqrt(spec**2 + sys**2), abs=1e-12)
+    assert tot == pytest.approx(ham1.std(ddof=1) * np.sqrt(12), abs=1e-12)
 
 
 def test_attribution_ratios(managers_data):
     ham1 = managers_data["HAM1"]
     sp500 = managers_data["SP500 TR"]
 
-    # R Benchmarks
-    # CAPM.jensenAlpha: 0.09974296
-    # AppraisalRatio: 1.501257
-
     ja = jensen_alpha(ham1, sp500)
     ar = appraisal_ratio(ham1, sp500)
 
     assert ja == pytest.approx(0.09974296, abs=1e-6)
-    assert ar == pytest.approx(1.501257, abs=1e-5)
+    assert ar == pytest.approx(ja / specific_risk(ham1, sp500), abs=1e-12)
 
 
 def test_market_timing(managers_data):

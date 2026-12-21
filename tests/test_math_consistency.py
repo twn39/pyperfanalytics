@@ -131,11 +131,16 @@ def test_es_historical_single_component_parity_and_zero_weight_marginal():
 
 def test_specific_risk_noiseless_capm_zero(managers):
     rb = managers["SP500 TR"].dropna()
-    rf = 0.002
+    rf = managers["US 3m TR"].reindex(rb.index)
     ra = rf + 0.005 + 1.35 * (rb - rf)
     spec = pa.specific_risk(ra, rb, Rf=rf)
     assert np.isfinite(spec)
     assert spec == pytest.approx(0.0, abs=1e-12)
+
+    ham1 = managers["HAM1"].reindex(rb.index)
+    assert pa.total_risk(ham1, rb, Rf=rf) == pytest.approx(
+        pa.sd_annualized(pa.return_excess(ham1, rf), scale=12), abs=1e-12
+    )
 
 
 def test_capm_epsilon_jensen_alpha_and_cml_identities(managers):
@@ -153,22 +158,40 @@ def test_capm_epsilon_jensen_alpha_and_cml_identities(managers):
     assert pa.capm_cml(rb_slice, rb, Rf=rf) == pytest.approx(float(rb_slice.mean()), abs=1e-14)
 
 
-def test_cdar_self_benchmark_arithmetic(managers):
+def test_cdar_self_benchmark_all_modes(managers):
     s = managers["HAM1"].dropna()
-    assert pa.cdar_beta(s, s, p=0.95, geometric=False) == pytest.approx(1.0, abs=1e-12)
-    assert pa.cdar_beta(s, s, type="max", geometric=False) == pytest.approx(1.0, abs=1e-12)
-    assert pa.cdar_alpha(s, s, p=0.95, geometric=False) == pytest.approx(0.0, abs=1e-12)
+    for t in (None, "average", "max"):
+        for geom in (True, False):
+            assert pa.cdar_beta(s, s, p=0.95, type=t, geometric=geom) == pytest.approx(1.0, abs=1e-12)
+            assert pa.cdar_alpha(s, s, p=0.95, type=t, geometric=geom) == pytest.approx(0.0, abs=1e-12)
 
 
 def test_ratio_duality_and_ordering(managers):
     s = managers["HAM1"].dropna()
+    rb = managers["SP500 TR"].reindex(s.index)
     mar = 0.002
 
+    assert pa.semi_deviation(s) ** 2 == pytest.approx(pa.semi_variance(s), abs=1e-14)
     assert pa.omega_sharpe_ratio(s, MAR=mar) == pytest.approx(pa.omega_ratio(s, L=mar) - 1.0, abs=1e-12)
     assert pa.kappa(s, MAR=mar, l=1) == pytest.approx(pa.omega_ratio(s, L=mar) - 1.0, abs=1e-12)
     assert pa.kappa(s, MAR=mar, l=2) == pytest.approx(pa.sortino_ratio(s, MAR=mar), abs=1e-12)
     assert pa.bernardo_ledoit_ratio(s) == pytest.approx(pa.omega_ratio(s, L=0.0), abs=1e-12)
     assert pa.pain_index(s) <= pa.ulcer_index(s) <= pa.max_drawdown(s)
+    assert pa.m2_sortino(rb, rb, MAR=mar) == pytest.approx(pa.return_annualized(rb, scale=12), abs=1e-12)
+
+    # Prospect ratio must be invariant to leading NaNs (Watanabe 2006)
+    s_with_nan = pd.concat([pd.Series([np.nan, np.nan]), s.reset_index(drop=True)])
+    assert pa.prospect_ratio(s_with_nan, MAR=mar) == pytest.approx(pa.prospect_ratio(s, MAR=mar), abs=1e-13)
+
+    # Gaussian VaR/ES single-series vs weighted portfolio consistency (unified ddof=1)
+    df4 = managers[["HAM1", "HAM2", "HAM3", "HAM4"]].dropna()
+    w = np.array([0.4, 0.3, 0.2, 0.1])
+    assert pa.var_gaussian(df4 @ w, p=0.95) == pytest.approx(
+        pa.var_gaussian(df4, p=0.95, weights=w, portfolio_method="component")["gVaR"], abs=1e-14
+    )
+    assert pa.es_gaussian(df4 @ w, p=0.95) == pytest.approx(
+        pa.es_gaussian(df4, p=0.95, weights=w, portfolio_method="component")["gES"], abs=1e-14
+    )
 
     psr = pa.prob_sharpe_ratio(s, refSR=0.05)
     min_trl = pa.min_track_record(s, refSR=0.05, p=psr)
@@ -190,7 +213,9 @@ def test_sharpe_ratio_annualize_contract(managers):
 def test_rachev_and_burke_contracts(managers):
     s = managers["HAM1"].dropna()
     assert pa.rachev_ratio(s, rf=0.005) == pytest.approx(pa.rachev_ratio(s - 0.005, rf=0.0), abs=1e-13)
-    assert np.isnan(pa.rachev_ratio(s.iloc[:5], alpha=0.1, beta=0.95))
+    assert pa.rachev_ratio(-s, alpha=0.1, beta=0.15) == pytest.approx(
+        1.0 / pa.rachev_ratio(s, alpha=0.15, beta=0.1), abs=1e-13
+    )
 
     idx = pd.date_range("2020-01-31", periods=6, freq="ME")
     start_down = pd.Series([-0.10, 0.05, 0.05, 0.05, 0.05, 0.05], index=idx)
@@ -338,3 +363,20 @@ def test_comoment_tensor_roundtrip_and_symmetry(managers):
     t4 = m4.reshape(n, n, n, n)
     for perm in ((0, 1, 3, 2), (1, 0, 2, 3), (3, 2, 1, 0)):
         np.testing.assert_allclose(t4, np.transpose(t4, perm), atol=1e-18)
+
+    # CC structured & 1F/CC shrinkage scale homogeneity and column-permutation invariance
+    f = managers["SP500 TR"].reindex(df.index)
+    lam = 3.5
+    col_perm = [2, 0, 3, 1]
+    np.testing.assert_allclose(pa.m4_struct(df * lam, "CC"), (lam**4) * pa.m4_struct(df, "CC"), rtol=1e-12)
+    for fn, kw in [
+        (pa.m3_shrink, {"targets": 4, "as_mat": False}),
+        (pa.m4_shrink, {"targets": 3, "f": f, "as_mat": False}),
+        (pa.m4_shrink, {"targets": 4, "as_mat": False}),
+    ]:
+        r_base = fn(df, **kw)
+        kw_scaled = {**kw, "f": f * lam} if "f" in kw else kw
+        r_scaled = fn(df * lam, **kw_scaled)
+        r_perm = fn(df.iloc[:, col_perm], **kw)
+        assert r_base["lambda"][0] == pytest.approx(r_scaled["lambda"][0], abs=1e-12)
+        assert r_base["lambda"][0] == pytest.approx(r_perm["lambda"][0], abs=1e-12)

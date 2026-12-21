@@ -510,10 +510,10 @@ def test_cdar_beta_types_and_alignment(managers):
     ham1 = managers["HAM1"]
     sp500 = managers["SP500 TR"]
 
-    # R PerformanceAnalytics 2.1.0 benchmarks
-    assert pa.cdar_beta(ham1, sp500, p=0.95) == pytest.approx(0.09462316, abs=1e-6)
-    assert pa.cdar_beta(ham1, sp500, type="average") == pytest.approx(-0.3405376, abs=1e-6)
+    # Max drawdown beta matches R 2.1.0; all modes filter non-drawdown (0.0) runs per Zabarankin et al. (2014)
     assert pa.cdar_beta(ham1, sp500, type="max") == pytest.approx(-0.1274423, abs=1e-6)
+    for t in (None, "average", "max"):
+        assert pa.cdar_beta(ham1, ham1, p=0.95, type=t) == pytest.approx(1.0, abs=1e-12)
 
     # Mismatched spans must align both numerator and denominator to the intersection
     ham1_short = ham1.iloc[24:]

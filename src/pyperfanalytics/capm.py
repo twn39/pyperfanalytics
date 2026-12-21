@@ -208,23 +208,18 @@ def specific_risk(
             beta = capm_beta(a, b, Rf=Rf)
             x_a = return_excess(a, Rf)
             x_b = return_excess(b, Rf)
-            x_merged = pd.concat([x_a, x_b], axis=1).dropna()
-            alpha = x_merged.iloc[:, 0].mean() - beta * x_merged.iloc[:, 1].mean()
+            x_merged = pd.concat([x_a, x_b], axis=1, sort=True).dropna()
+            if len(x_merged) < 2:
+                col_results.append(np.nan)
+                continue
+            xa_s = x_merged.iloc[:, 0]
+            xb_s = x_merged.iloc[:, 1]
+            alpha = xa_s.mean() - beta * xb_s.mean()
 
-            # epsilon = Ra - Rb * beta - alpha
-            # Note: R's SpecificRisk uses raw returns for epsilon calculation?
-            # Let's check R's SpecificRisk.R: epsilon = Ra - Rb * CAPM.beta(Ra,Rb,Rf) - CAPM.alpha(Ra,Rb,Rf)
-            # This matches.
-            epsilon = a - b * beta - alpha
-
-            # R's SpecificRisk.R (Lestel, Carl Bacon 2008 p.75) formula:
-            #   sqrt(sum((epsilon - mean(epsilon))^2) / length(epsilon)) * sqrt(Period)
-            # This divides by N (not N-1), i.e. it is the POPULATION standard deviation.
-            # NOTE: systematic_risk uses sample SD (ddof=1) via StdDev.annualized in R.
-            # This asymmetry exists in the original R package by design (different authors,
-            # different conventions).  Both Python functions faithfully replicate their
-            # respective R counterparts.
-            spec_risk = float(epsilon.std(ddof=0)) * np.sqrt(scale)
+            # Excess-return CAPM residual with sample SD (ddof=1), ensuring orthogonal
+            # variance decomposition total_risk^2 == systematic_risk^2 + specific_risk^2 == var(Ra - Rf).
+            epsilon = xa_s - xb_s * beta - alpha
+            spec_risk = float(epsilon.std(ddof=1)) * np.sqrt(scale)
             col_results.append(spec_risk)
         results.append(col_results)
 
@@ -304,8 +299,7 @@ def total_risk(
             sys_risk = systematic_risk(a, b, Rf=Rf, scale=scale)
             spec_risk = specific_risk(a, b, Rf=Rf, scale=scale)
 
-            # TotalRisk = sqrt(SystematicRisk^2 + SpecificRisk^2)
-            # sys_risk uses ddof=1 and spec_risk uses ddof=0, matching R PerformanceAnalytics.
+            # TotalRisk = sqrt(SystematicRisk^2 + SpecificRisk^2) == sd_annualized(Ra - Rf) (both ddof=1).
             tot_risk = np.sqrt(sys_risk**2 + spec_risk**2)
             col_results.append(tot_risk)
         results.append(col_results)

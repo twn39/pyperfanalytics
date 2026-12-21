@@ -1090,11 +1090,15 @@ def m2_sortino(
             b = merged.iloc[:, 1]
 
             rp = return_annualized(a, scale=scale)
+            mar_ann = (1.0 + MAR) ** scale - 1.0
             sigma_d = downside_deviation(a, MAR=MAR) * np.sqrt(scale)
             sigma_dm = downside_deviation(b, MAR=MAR) * np.sqrt(scale)
-            sr = sortino_ratio(a, MAR=MAR)
+            if sigma_d == 0.0 or np.isnan(sigma_d):
+                col_results.append(np.nan)
+                continue
+            sr_ann = (rp - mar_ann) / sigma_d
 
-            m2s = rp + sr * (sigma_dm - sigma_d)
+            m2s = rp + sr_ann * (sigma_dm - sigma_d)
             col_results.append(float(m2s))
         results.append(col_results)
 
@@ -1568,17 +1572,15 @@ def rachev_ratio(
         if n == 0:
             return np.nan
 
-        q_lower = np.percentile(s, a * 100)
+        q_lower = float(np.percentile(s, a * 100))
         es_lower = float(-s[s <= q_lower].mean())
         if es_lower == 0.0 or np.isnan(es_lower):
             return np.nan
 
-        n_upper = int(np.floor((1 - b) * n))
-        if n_upper <= 0:
-            return np.nan
-        sorted_s = np.sort(s.to_numpy(dtype=float))
-        q_upper = sorted_s[n_upper - 1]
-        es_upper = float(s[s >= q_upper].mean())
+        # Symmetric ETL_beta(-X) operator (Biglova et al. 2004), ensuring RR(-X, a, b) == 1 / RR(X, b, a)
+        neg_s = -s
+        q_upper = float(np.percentile(neg_s, b * 100))
+        es_upper = float(-neg_s[neg_s <= q_upper].mean())
 
         return es_upper / es_lower
 
@@ -1595,9 +1597,9 @@ def prospect_ratio(R: pd.Series | pd.DataFrame, MAR: float = 0.0) -> float | pd.
     r"""
 
     def _calc(s: pd.Series, mar: float) -> float:
-        n_total = len(s)
         s = s.dropna()
-        if len(s) == 0:
+        n = len(s)
+        if n == 0:
             return np.nan
 
         pos = s[s > 0].sum()
@@ -1607,9 +1609,7 @@ def prospect_ratio(R: pd.Series | pd.DataFrame, MAR: float = 0.0) -> float | pd.
         if dd == 0:
             return np.nan
 
-        # R code: (sum(r1)+2.25*sum(r2)-MAR)/(SigD*n)
-        # where n is length(R) including NAs
-        return (pos + 2.25 * neg - mar) / (dd * n_total)
+        return float((pos + 2.25 * neg - mar) / (dd * n))
 
     if isinstance(R, pd.DataFrame):
         return R.apply(_calc, mar=MAR)

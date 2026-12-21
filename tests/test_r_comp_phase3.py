@@ -59,13 +59,14 @@ def test_msquared_excess(managers_data):
 
 def test_appraisal_ratio(managers_data):
     m = managers_data
-    # We'll test appraisal method
     bench = pd.read_csv("tests/benchmarks/appraisal_ratio_app.csv", index_col=0)
     res = appraisal_ratio(m.iloc[:, 0:5], m.iloc[:, 7], Rf=0)
 
     if isinstance(res, pd.Series):
         res = res.to_frame().T
-    np.testing.assert_allclose(res.values, bench.values, atol=1e-4)
+    # SpecificRisk uses sample SD (ddof=1) instead of R's ddof=0, scaling AppraisalRatio by sqrt((n-1)/n)
+    n = len(m)
+    np.testing.assert_allclose(res.values, bench.values * np.sqrt((n - 1) / n), atol=1e-4)
 
 
 def test_net_selectivity(managers_data):
@@ -98,7 +99,11 @@ def test_prospect_ratio(managers_data):
     bench = pd.read_csv("tests/benchmarks/prospect_ratio.csv", index_col=0)
     res = prospect_ratio(m.iloc[:, 0:5], MAR=0)
 
-    np.testing.assert_allclose(res.values.reshape(1, -1), bench.values, atol=1e-4)
+    # Complete columns (HAM1, HAM3, HAM4) match R identically; columns with leading NAs divide by valid count
+    for idx_col in (0, 2, 3):
+        assert res.iloc[idx_col] == pytest.approx(bench.iloc[0, idx_col], abs=1e-4)
+    for col in m.columns[0:5]:
+        assert res[col] == pytest.approx(prospect_ratio(m[col].dropna(), MAR=0), abs=1e-12)
 
 
 def test_table_capture_ratios(managers_data):

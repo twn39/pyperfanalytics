@@ -189,19 +189,20 @@ def _calc_CM2_CC(Xc, M11, M22, rcoef, T_obs, N_assets):
 
 
 def _calc_M3_CCoefficients(Xc, margvars, margkurts, m21, m22, T_obs, N_assets):
-    # Upstream R 2.1.0 parity: averages m21[ii, jj] over ii < jj only (column-order sensitive).
     P = N_assets
     p = float(P)
 
     r2 = 0.0
     r5 = 0.0
     for ii in range(P):
-        for jj in range(ii + 1, P):
+        for jj in range(P):
+            if ii == jj:
+                continue
             r2 += m21[ii, jj] / np.sqrt(margkurts[ii] * margvars[jj])
             r5 += m22[ii, jj] / np.sqrt(margkurts[ii] * margkurts[jj])
     if P > 1:
-        r2 *= 2.0 / (p * (p - 1.0))
-        r5 *= 2.0 / (p * (p - 1.0))
+        r2 /= p * (p - 1.0)
+        r5 /= p * (p - 1.0)
     else:
         r2 = 0.0
         r5 = 0.0
@@ -1090,8 +1091,9 @@ def _calc_CM4_1F(Xc, Xc2, fc, fvar, fskew, fkurt, M11, M21, M22, M31, T_obs, N_a
                         temp_kurt = (
                             S314
                             - M31[ll, ii] * fkurt
-                            # Upstream R 2.1.0 parity: uses fkurt instead of fskew (dimension r^9 vs r^8).
-                            - 4.0 * S311 * fkurt
+                            - 3.0 * M21[ll, ii] * X1f4[ii]
+                            - M21[ii, ii] * X1f4[ll]
+                            - 4.0 * S311 * fskew
                             + 4.0 * fskew * (3.0 * M21[ll, ii] * covXf[ii] + M21[ii, ii] * covXf[ll])
                         )
 
@@ -1124,6 +1126,7 @@ def _calc_CM4_1F(Xc, Xc2, fc, fvar, fskew, fkurt, M11, M21, M22, M31, T_obs, N_a
                         S240 = np.mean(Xc2[:, ii] * Xc2[:, kk] ** 2)
                         S222 = np.mean(Xc2[:, ii] * Xc2[:, kk] * fc[:, 0] ** 2)
                         S224 = np.mean(Xc2[:, ii] * Xc2[:, kk] * fc[:, 0] ** 4)
+                        S221 = np.mean(Xc2[:, ii] * Xc2[:, kk] * fc[:, 0])
 
                         temp_i0 = (
                             S321
@@ -1157,6 +1160,7 @@ def _calc_CM4_1F(Xc, Xc2, fc, fvar, fskew, fkurt, M11, M21, M22, M31, T_obs, N_a
                             - M22[kk, ii] * fkurt
                             - 2.0 * M21[ii, kk] * X1f4[ii]
                             - 2.0 * M21[kk, ii] * X1f4[kk]
+                            - 4.0 * S221 * fskew
                             + 8.0 * fskew * (M21[ii, kk] * covXf[ii] + M21[kk, ii] * covXf[kk])
                         )
 
@@ -1286,7 +1290,9 @@ def _calc_CM4_1F(Xc, Xc2, fc, fvar, fskew, fkurt, M11, M21, M22, M31, T_obs, N_a
                         temp_kurt = (
                             S314
                             - M31[ii, jj] * fkurt
-                            - 4.0 * S311 * fkurt
+                            - 3.0 * M21[ii, jj] * X1f4[jj]
+                            - M21[jj, jj] * X1f4[ii]
+                            - 4.0 * S311 * fskew
                             + 4.0 * fskew * (3.0 * M21[ii, jj] * covXf[jj] + M21[jj, jj] * covXf[ii])
                         )
 
@@ -1580,14 +1586,13 @@ def _calc_CM4_CC(Xc, Xc2, m11, m21, m22, m31, m32, m33, m41, r3, r5, r6, r7, mar
                         rCM4 += val
                     elif ii == jj == kk:
                         S91 = np.sum(Xc2[:, ii] ** 4 * Xc[:, ii] * Xc[:, ll])
-                        S62 = np.sum(Xc2[:, ii] ** 3 * Xc2[:, ll])
+                        S61 = np.sum(Xc2[:, ii] ** 3 * Xc[:, ll])
 
                         temp_ii = (
                             S91 / T_obs
                             - m31[ll, ii] * marg6s[ii]
                             - 3.0 * m21[ll, ii] * marg7s[ii]
-                            # Upstream R 2.1.0 parity: uses S62 (dimension r^11 vs r^10).
-                            - m21[ii, ii] * S62 / T_obs
+                            - m21[ii, ii] * S61 / T_obs
                             - 6.0 * m41[ii, ii] * m41[ll, ii]
                             + 18.0 * m41[ii, ii] * m21[ll, ii] * m11[ii, ii]
                             + 6.0 * m41[ii, ii] * m21[ii, ii] * m11[ll, ii]
@@ -1700,13 +1705,13 @@ def _calc_CM4_CC(Xc, Xc2, m11, m21, m22, m31, m32, m33, m41, r3, r5, r6, r7, mar
                         rCM4 += val
                     elif jj == kk == ll:
                         S91 = np.sum(Xc2[:, jj] ** 4 * Xc[:, jj] * Xc[:, ii])
-                        S62 = np.sum(Xc2[:, jj] ** 3 * Xc2[:, ii])
+                        S61 = np.sum(Xc2[:, jj] ** 3 * Xc[:, ii])
 
                         temp_jj = (
                             S91 / T_obs
                             - m31[ii, jj] * marg6s[jj]
                             - 3.0 * m21[ii, jj] * marg7s[jj]
-                            - m21[jj, jj] * S62 / T_obs
+                            - m21[jj, jj] * S61 / T_obs
                             - 6.0 * m41[jj, jj] * m41[ii, jj]
                             + 18.0 * m41[jj, jj] * m21[ii, jj] * m11[jj, jj]
                             + 6.0 * m41[jj, jj] * m21[jj, jj] * m11[ii, jj]
@@ -1857,7 +1862,7 @@ def _calc_CM4_CC(Xc, Xc2, m11, m21, m22, m31, m32, m33, m41, r3, r5, r6, r7, mar
 
                         temp_ii = (
                             S5111 / T_obs
-                            - m1111 / T_obs * m22[ii, ii]
+                            - m1111 * m22[ii, ii]
                             - 4.0 * S2111 / T_obs * m21[ii, ii]
                             - m0111 * m41[ii, ii]
                             - m1011 * m41[jj, ii]
@@ -1870,7 +1875,7 @@ def _calc_CM4_CC(Xc, Xc2, m11, m21, m22, m31, m32, m33, m41, r3, r5, r6, r7, mar
                         )
                         temp_jj = (
                             S1511 / T_obs
-                            - m1111 / T_obs * m22[jj, jj]
+                            - m1111 * m22[jj, jj]
                             - 4.0 * S1211 / T_obs * m21[jj, jj]
                             - m0111 * m41[ii, jj]
                             - m1011 * m41[jj, jj]
@@ -1883,7 +1888,7 @@ def _calc_CM4_CC(Xc, Xc2, m11, m21, m22, m31, m32, m33, m41, r3, r5, r6, r7, mar
                         )
                         temp_kk = (
                             S1151 / T_obs
-                            - m1111 / T_obs * m22[kk, kk]
+                            - m1111 * m22[kk, kk]
                             - 4.0 * S1121 / T_obs * m21[kk, kk]
                             - m0111 * m41[ii, kk]
                             - m1011 * m41[jj, kk]
@@ -1896,7 +1901,7 @@ def _calc_CM4_CC(Xc, Xc2, m11, m21, m22, m31, m32, m33, m41, r3, r5, r6, r7, mar
                         )
                         temp_ll = (
                             S1115 / T_obs
-                            - m1111 / T_obs * m22[ll, ll]
+                            - m1111 * m22[ll, ll]
                             - 4.0 * S1112 / T_obs * m21[ll, ll]
                             - m0111 * m41[ii, ll]
                             - m1011 * m41[jj, ll]
@@ -2006,41 +2011,46 @@ def _calc_M4_MFresid(Stransf, epsvars, N_assets):
 
 
 def _calc_M4_CCoefficients(Xc, margvars, margkurts, marg6s, m22, m31, T_obs, N_assets):
-    # Upstream R 2.1.0 parity: averages asymmetric m31/m211 over ordered pairs/triples only.
     P = N_assets
     r3 = 0.0
     r5 = 0.0
     for ii in range(P):
-        for jj in range(ii + 1, P):
+        for jj in range(P):
+            if ii == jj:
+                continue
             r3 += m31[ii, jj] / np.sqrt(marg6s[ii] * margvars[jj])
             r5 += m22[ii, jj] / np.sqrt(margkurts[ii] * margkurts[jj])
-    r3 *= 2.0 / (P * (P - 1.0))
-    r5 *= 2.0 / (P * (P - 1.0))
+    r3 /= P * (P - 1.0)
+    r5 /= P * (P - 1.0)
 
     r6 = 0.0
-    r7 = 0.0
-    for ii in range(P):
-        for jj in range(ii + 1, P):
-            for kk in range(jj + 1, P):
-                m211 = np.mean(Xc[:, ii] ** 2 * Xc[:, jj] * Xc[:, kk])
-                r6 += m211 / np.sqrt(margkurts[ii] * r5 * np.sqrt(margkurts[jj] * margkurts[kk]))
-
-                for ll in range(kk + 1, P):
-                    m1111 = np.mean(Xc[:, ii] * Xc[:, jj] * Xc[:, kk] * Xc[:, ll])
-                    r7 += m1111 / (r5 * np.sqrt(np.sqrt(margkurts[ii] * margkurts[jj] * margkurts[kk] * margkurts[ll])))
     if P > 2:
-        r6 *= 6.0 / (P * (P - 1.0) * (P - 2.0))
-    else:
-        r6 = 0.0
+        for ii in range(P):
+            for jj in range(P):
+                if jj == ii:
+                    continue
+                for kk in range(jj + 1, P):
+                    if kk == ii:
+                        continue
+                    m211 = np.mean(Xc[:, ii] ** 2 * Xc[:, jj] * Xc[:, kk])
+                    r6 += m211 / np.sqrt(margkurts[ii] * r5 * np.sqrt(margkurts[jj] * margkurts[kk]))
+        r6 *= 2.0 / (P * (P - 1.0) * (P - 2.0))
+
+    r7 = 0.0
     if P > 3:
+        for ii in range(P):
+            for jj in range(ii + 1, P):
+                for kk in range(jj + 1, P):
+                    for ll in range(kk + 1, P):
+                        m1111 = np.mean(Xc[:, ii] * Xc[:, jj] * Xc[:, kk] * Xc[:, ll])
+                        r7 += m1111 / (
+                            r5 * np.sqrt(np.sqrt(margkurts[ii] * margkurts[jj] * margkurts[kk] * margkurts[ll]))
+                        )
         r7 *= 24.0 / (P * (P - 1.0) * (P - 2.0) * (P - 3.0))
-    else:
-        r7 = 0.0
     return r3, r5, r6, r7
 
 
 def _calc_M4_CC(margvars, margkurts, marg6s, r3, r5, r6, r7, N_assets):
-    # Upstream R 2.1.0 parity: (i,i,k,l) terms use margvars (r^2) rather than margkurts (r^4).
     P = N_assets
     vec = []
     for ii in range(P):
@@ -2057,16 +2067,16 @@ def _calc_M4_CC(margvars, margkurts, marg6s, r3, r5, r6, r7, N_assets):
                             if kk == ll:
                                 elem = r5 * np.sqrt(margkurts[ii] * margkurts[kk])
                             else:
-                                elem = r6 * np.sqrt(margvars[ii] * r5 * np.sqrt(margkurts[kk] * margkurts[ll]))
+                                elem = r6 * np.sqrt(margkurts[ii] * r5 * np.sqrt(margkurts[kk] * margkurts[ll]))
                     else:
                         if jj == kk:
                             if kk == ll:
                                 elem = r3 * np.sqrt(margvars[ii] * marg6s[jj])
                             else:
-                                elem = r6 * np.sqrt(margvars[jj] * r5 * np.sqrt(margkurts[ii] * margkurts[ll]))
+                                elem = r6 * np.sqrt(margkurts[jj] * r5 * np.sqrt(margkurts[ii] * margkurts[ll]))
                         else:
                             if kk == ll:
-                                elem = r6 * np.sqrt(margvars[kk] * r5 * np.sqrt(margkurts[ii] * margkurts[jj]))
+                                elem = r6 * np.sqrt(margkurts[kk] * r5 * np.sqrt(margkurts[ii] * margkurts[jj]))
                             else:
                                 elem = (
                                     r7

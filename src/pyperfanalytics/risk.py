@@ -123,11 +123,7 @@ def var_gaussian(
     r"""
     Calculate Gaussian (Parametric) Value at Risk (VaR), with optional portfolio decomposition.
 
-    Notes
-    -----
-    Unweighted single-series estimates use population variance (``ddof=0``),
-    whereas weighted portfolio paths use sample covariance (``ddof=1``),
-    matching R ``PerformanceAnalytics``.
+    Both single-series and portfolio paths use sample standard deviation / covariance (``ddof=1``).
     """
     w = _verify_portfolio_args(R, weights, portfolio_method)
     alpha = 1 - p if p >= 0.5 else p
@@ -141,8 +137,8 @@ def var_gaussian(
             return -Rp.mean() - z * Rp.std(ddof=1)
         else:
             mu = R.mean()
-            m2 = centered_moment(R, 2)
-            return -mu - z * np.sqrt(m2)
+            sd = R.std(ddof=1)
+            return -mu - z * sd
 
     if not isinstance(R, pd.DataFrame):
         raise ValueError("R must be a DataFrame for portfolio risk decomposition.")
@@ -363,11 +359,7 @@ def es_gaussian(
     r"""
     Calculate Gaussian Expected Shortfall (Conditional VaR), with optional portfolio decomposition.
 
-    Notes
-    -----
-    Unweighted single-series estimates use population variance (``ddof=0``),
-    whereas weighted portfolio paths use sample covariance (``ddof=1``),
-    matching R ``PerformanceAnalytics``.
+    Both single-series and portfolio paths use sample standard deviation / covariance (``ddof=1``).
     """
     from scipy.stats import norm
 
@@ -381,8 +373,8 @@ def es_gaussian(
             return -Rp.mean() + norm.pdf(z) * Rp.std(ddof=1) / alpha
         else:
             mu = R.mean()
-            m2 = centered_moment(R, 2)
-            return -mu + norm.pdf(z) * np.sqrt(m2) / alpha
+            sd = R.std(ddof=1)
+            return -mu + norm.pdf(z) * sd / alpha
 
     if not isinstance(R, pd.DataFrame):
         raise ValueError("R must be a DataFrame for portfolio risk decomposition.")
@@ -919,7 +911,7 @@ def cdar_beta(
     float, pd.Series, or pd.DataFrame
         CDaR Beta.
     r"""
-    from pyperfanalytics.drawdowns import cdd, find_drawdowns
+    from pyperfanalytics.drawdowns import find_drawdowns
 
     if type == "average":
         p = 0.0
@@ -957,7 +949,9 @@ def cdar_beta(
             b = merged.iloc[:, 1]
 
             dd_rm_aligned = find_drawdowns(b, geometric=geometric)
-            ret_rm_a = dd_rm_aligned["return"]
+            ret_all = dd_rm_aligned["return"]
+            dd_mask = ret_all < 0
+            ret_rm_a = ret_all[dd_mask]
 
             if len(ret_rm_a) == 0:
                 col_results.append(np.nan)
@@ -966,20 +960,18 @@ def cdar_beta(
             q_quantile_a = np.quantile(ret_rm_a, p_use)
             indices_a = np.where(ret_rm_a <= q_quantile_a)[0]
 
-            if type == "average":
-                cdd_val = float(np.mean(ret_rm_a))
-            elif type == "max":
-                cdd_val = float(np.min(ret_rm_a))
-            else:
-                cdd_val = float(cdd(b, p=p, geometric=geometric, invert=False))
+            if len(indices_a) == 0:
+                col_results.append(np.nan)
+                continue
 
-            if cdd_val == 0 or len(indices_a) == 0:
+            cdd_val = float(np.mean(ret_rm_a[indices_a]))
+            if cdd_val == 0.0:
                 col_results.append(np.nan)
                 continue
 
             sum_dd_R = 0.0
-            from_a = dd_rm_aligned["from"] - 1
-            trough_a = dd_rm_aligned["trough"] - 1
+            from_a = dd_rm_aligned["from"][dd_mask] - 1
+            trough_a = dd_rm_aligned["trough"][dd_mask] - 1
             arith_wealth = None if geometric else (1.0 + a.cumsum())
 
             for idx in indices_a:

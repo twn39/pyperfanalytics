@@ -477,12 +477,13 @@ def semi_deviation(R: pd.Series | pd.DataFrame) -> float | pd.Series:
 
 def semi_variance(R: pd.Series | pd.DataFrame) -> float | pd.Series:
     r"""
-    Calculate semi-variance (MAR = mean, method = subset).
+    Calculate semi-variance (MAR = mean, method = full), satisfying
+    ``semi_deviation(R) == sqrt(semi_variance(R))`` (Markowitz 1959).
     r"""
     if isinstance(R, pd.DataFrame):
-        return R.apply(lambda x: downside_deviation(x, MAR=x.mean(), method="subset") ** 2)
+        return R.apply(lambda x: downside_deviation(x, MAR=x.mean(), method="full") ** 2)
     else:
-        return downside_deviation(R, MAR=R.mean(), method="subset") ** 2
+        return downside_deviation(R, MAR=R.mean(), method="full") ** 2
 
 
 # ---------------------------------------------------------------------------

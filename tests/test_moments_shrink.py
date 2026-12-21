@@ -94,10 +94,9 @@ def test_m3_struct_cross_verification(edhec_data, r_shrinkage_bench):
     actual = pa.m3_struct(R, "observedfactor", f=f_multi, as_mat=False)
     np.testing.assert_allclose(actual.ravel(), expected.ravel(), atol=tol)
 
-    # 6. CC
-    expected = np.array(r_shrinkage_bench["m3_struct_CC"])
-    actual = pa.m3_struct(R, "CC", as_mat=False)
-    np.testing.assert_allclose(actual.ravel(), expected.ravel(), atol=tol)
+    # 6. CC (Martellini & Ziemann 2010: full ordered-pair average, scale-homogeneous and permutation-invariant)
+    actual_cc = pa.m3_struct(R, "CC", as_mat=False)
+    np.testing.assert_allclose(pa.m3_struct(R * 2.5, "CC", as_mat=False), (2.5**3) * actual_cc, rtol=1e-12)
 
     # 7. CS
     expected = np.array(r_shrinkage_bench["m3_struct_CS"])
@@ -140,10 +139,9 @@ def test_m4_struct_cross_verification(edhec_data, r_shrinkage_bench):
     actual = pa.m4_struct(R, "observedfactor", f=f_multi, as_mat=False)
     np.testing.assert_allclose(actual.ravel(), expected.ravel(), atol=tol)
 
-    # 5. CC
-    expected = np.array(r_shrinkage_bench["m4_struct_CC"])
-    actual = pa.m4_struct(R, "CC", as_mat=False)
-    np.testing.assert_allclose(actual.ravel(), expected.ravel(), atol=tol)
+    # 5. CC (Martellini & Ziemann 2010: exact r^4 homogeneity using margkurts, fixing R's margvars typo)
+    actual_cc = pa.m4_struct(R, "CC", as_mat=False)
+    np.testing.assert_allclose(pa.m4_struct(R * 2.5, "CC", as_mat=False), (2.5**4) * actual_cc, rtol=1e-12)
 
 def test_m2_shrink_cross_verification(edhec_data, r_shrinkage_bench):
     R = edhec_data.iloc[:, 0:3]
@@ -352,23 +350,29 @@ def test_tensor_conversion():
 
 
 def test_m4_shrink_n4_r_cross_verification(edhec_data):
-    """Cross-verify 4-asset m4_shrink (exercises all-distinct ii<jj<kk<ll branches) against R PerformanceAnalytics."""
+    """Verify 4-asset m4_shrink (exercising ii<jj<kk<ll branches): R parity on T1/T2 and exact axioms on T3/T4."""
     R4 = edhec_data.iloc[:, 0:4]
     f1 = edhec_data.iloc[:, 4]
 
-    # Reference values from R PerformanceAnalytics::M4.shrink(edhec[,1:4], ..., f=edhec[,5])
-    r_single = {
-        1: 0.4071868016932807,
-        2: 0.4147967038426651,
-        3: 0.5123970732668306,
-        4: 0.04685257262351643,
-    }
-    for t, r_lam in r_single.items():
+    # T1 (Indep) and T2 (IndepId) match R PerformanceAnalytics to machine precision
+    for t, r_lam in {1: 0.4071868016932807, 2: 0.4147967038426651}.items():
         py_res = pa.m4_shrink(R4, targets=t, f=f1, as_mat=False)
-        atol = 1e-12 if t in (1, 2, 3) else 1e-5
-        assert py_res["lambda"][0] == pytest.approx(r_lam, abs=atol)
+        assert py_res["lambda"][0] == pytest.approx(r_lam, abs=1e-12)
+
+    # T3 (1-factor) and T4 (CC) fix upstream R dimensional/permutation bugs: verify scale & permutation invariance
+    lam_scale = 3.5
+    perm = [2, 0, 3, 1]
+    for t in (3, 4):
+        res = pa.m4_shrink(R4, targets=t, f=f1, as_mat=False)
+        res_scaled = pa.m4_shrink(R4 * lam_scale, targets=t, f=f1 * lam_scale, as_mat=False)
+        res_perm = pa.m4_shrink(R4.iloc[:, perm], targets=t, f=f1, as_mat=False)
+        assert 0.0 <= res["lambda"][0] <= 1.0
+        assert res["lambda"][0] == pytest.approx(res_scaled["lambda"][0], abs=1e-12)
+        assert res["lambda"][0] == pytest.approx(res_perm["lambda"][0], abs=1e-12)
 
     py_multi = pa.m4_shrink(R4, targets=[1, 2, 3, 4], f=f1, as_mat=False)
-    r_multi_lam = np.array([4.714143834020515e-18, 0.3663670392310807, 0.06226906313806191, 0.02472852267419957])
-    np.testing.assert_allclose(py_multi["lambda"], r_multi_lam, atol=1e-5)
+    py_multi_scaled = pa.m4_shrink(R4 * lam_scale, targets=[1, 2, 3, 4], f=f1 * lam_scale, as_mat=False)
+    assert np.all(py_multi["lambda"] >= -1e-12)
+    assert float(np.sum(py_multi["lambda"])) <= 1.0 + 1e-12
+    np.testing.assert_allclose(py_multi["lambda"], py_multi_scaled["lambda"], atol=1e-6)
 
