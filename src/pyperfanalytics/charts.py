@@ -1,4 +1,5 @@
 import inspect
+import warnings
 from collections.abc import Callable, Sequence
 
 import numpy as np
@@ -7,6 +8,20 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from pyperfanalytics.drawdowns import drawdowns
+
+
+def _to_rgba(color: str, alpha: float) -> str:
+    c = color.strip()
+    if c.startswith("#"):
+        h = c[1:]
+        if len(h) == 3:
+            h = "".join(ch * 2 for ch in h)
+        if len(h) == 6:
+            r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+            return f"rgba({r}, {g}, {b}, {alpha})"
+    if c.startswith("rgb(") and c.endswith(")"):
+        return f"rgba({c[4:-1]}, {alpha})"
+    return color
 
 
 def chart_cum_returns(
@@ -49,12 +64,10 @@ def chart_cum_returns(
         R = R.to_frame()
 
     fig = go.Figure()
+    colors = _get_colors(colorset)
 
-    # Calculate cumulative returns
-    # R implementation:
-    # if wealth_index: starts at 1
-    # else: starts at 0
     one = 0 if wealth_index else 1
+    y_fmt = ".2f" if wealth_index else ".1%"
 
     for i, col in enumerate(R.columns):
         series = R[col].dropna()
@@ -66,23 +79,42 @@ def chart_cum_returns(
         else:
             cum_ret = (1 - one) + series.cumsum()
 
-        # NOTE: R's chart.CumReturns optionally prepends a synthetic t=0 starting
-        # point (value = 0 for returns mode, or 1 for wealth-index mode), making
-        # the line originate from the X-axis.  This Python implementation begins at
-        # the first return period and does not add a t=0 row.  Future work: add a
-        # 'begin_first' parameter to replicate that behaviour.
+        color = colors[i % len(colors)]
 
-        color = colorset[i % len(colorset)] if colorset else None
+        fig.add_trace(
+            go.Scatter(
+                x=cum_ret.index,
+                y=cum_ret.values,
+                mode="lines",
+                name=str(col),
+                line=dict(color=color, width=2),
+                hovertemplate=f"<b>{col}</b>: %{{y:{y_fmt}}}<extra></extra>",
+            )
+        )
 
-        fig.add_trace(go.Scatter(x=cum_ret.index, y=cum_ret.values, mode="lines", name=col, line=dict(color=color)))
+    yaxis_cfg: dict = dict(
+        gridcolor="#ECEBEA",
+        showgrid=True,
+        zeroline=not wealth_index,
+        zerolinecolor="#9E9D9B",
+        zerolinewidth=1,
+    )
+    if not wealth_index:
+        yaxis_cfg["tickformat"] = ".0%"
 
     fig.update_layout(
-        title=title,
+        title=dict(text=title, x=0.5, xanchor="center", font=dict(size=18, color="#2C2B2A")),
         xaxis_title="Date",
         yaxis_title="Cumulative Return" if not wealth_index else "Value of $1",
+        yaxis=yaxis_cfg,
+        xaxis=dict(gridcolor="#ECEBEA", showgrid=True),
+        hovermode="x unified",
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+        margin=dict(l=65, r=35, t=80, b=55),
         template="plotly_white",
     )
+    if kwargs:
+        fig.update_layout(**kwargs)
 
     return fig
 
@@ -115,30 +147,46 @@ def chart_bar_returns(
         R = R.to_frame()
 
     fig = go.Figure()
+    colors = _get_colors(colorset)
+    bar_opacity = 0.85 if len(R.columns) == 1 else 0.65
 
     for i, col in enumerate(R.columns):
         series = R[col].dropna()
-        color = colorset[i % len(colorset)] if colorset else None
+        color = colors[i % len(colors)]
 
         fig.add_trace(
             go.Bar(
                 x=series.index,
                 y=series.values,
-                name=col,
+                name=str(col),
                 marker_color=color,
-                marker_line_width=0.5,  # Add a very thin line to define edges
-                marker_line_color=color,
-                opacity=0.7,  # Transparency allows seeing overlapping bars
+                marker_line_width=0,
+                opacity=bar_opacity,
+                hovertemplate=f"<b>{col}</b>: %{{y:.2%}}<extra></extra>",
             )
         )
 
     fig.update_layout(
-        title=title,
+        title=dict(text=title, x=0.5, xanchor="center", font=dict(size=18, color="#2C2B2A")),
         xaxis_title="Date",
         yaxis_title="Return",
-        barmode="overlay",  # Change from 'group' to 'overlay' to keep bars thick
+        yaxis=dict(
+            tickformat=".1%",
+            zeroline=True,
+            zerolinecolor="#2C2B2A",
+            zerolinewidth=1.2,
+            gridcolor="#ECEBEA",
+            showgrid=True,
+        ),
+        xaxis=dict(gridcolor="#ECEBEA", showgrid=True),
+        barmode="overlay",
+        hovermode="x unified",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+        margin=dict(l=65, r=35, t=80, b=55),
         template="plotly_white",
     )
+    if kwargs:
+        fig.update_layout(**kwargs)
 
     return fig
 
@@ -178,60 +226,52 @@ def chart_drawdown(
         dd = dd.to_frame()
 
     fig = go.Figure()
-
-    # Standard Project Palette (Plotly defaults)
-    # Using semi-transparent RGBA for "lake" overlaps to maintain professional feel
-    default_colors_hex = ["#636EFA", "#EF553B", "#00CC96", "#AB63FA", "#FFA15A", "#19D3F3"]
-
-    def hex_to_rgba(hex_val, alpha):
-        hex_val = hex_val.lstrip("#")
-        lv = len(hex_val)
-        rgb = tuple(int(hex_val[i : i + lv // 3], 16) for i in range(0, lv, lv // 3))
-        return f"rgba({rgb[0]}, {rgb[1]}, {rgb[2]}, {alpha})"
-
-    default_colors = [hex_to_rgba(c, 0.7) for c in default_colors_hex]
-    line_colors = default_colors_hex
-
-    colors = colorset if colorset else default_colors
+    colors = _get_colors(colorset)
+    fill_alpha = 0.28 if len(dd.columns) == 1 else 0.18
 
     for i, col in enumerate(dd.columns):
         series = dd[col].dropna()
-        color = colors[i % len(colors)]
-        line_color = line_colors[i % len(line_colors)] if not colorset else color
+        line_color = colors[i % len(colors)]
 
         fig.add_trace(
             go.Scatter(
                 x=series.index,
                 y=series.values,
                 mode="lines",
-                name=col,
+                name=str(col),
                 fill="tozeroy",
-                line=dict(color=line_color, width=1.5),
-                fillcolor=color,
-                hovertemplate=f"<b>{col}</b><br>Date: %{{x}}<br>Drawdown: %{{y:.2%}}<extra></extra>",
+                line=dict(color=line_color, width=1.8),
+                fillcolor=_to_rgba(line_color, fill_alpha),
+                hovertemplate=f"<b>{col}</b>: %{{y:.2%}}<extra></extra>",
             )
         )
 
+    dd_min = float(dd.min().min()) if not dd.empty else -0.05
+    if np.isnan(dd_min):
+        dd_min = -0.05
+
     fig.update_layout(
-        title=dict(text=title, x=0.5, xanchor="center", font=dict(size=20, color="#2C2B2A")),
+        title=dict(text=title, x=0.5, xanchor="center", font=dict(size=18, color="#2C2B2A")),
         xaxis_title="Date",
-        yaxis_title="Drawdown (%)",
+        yaxis_title="Drawdown",
         template="plotly_white",
         hovermode="x unified",
-        margin=dict(l=60, r=40, t=80, b=60),
+        margin=dict(l=65, r=35, t=80, b=55),
         yaxis=dict(
             tickformat=".1%",
             zeroline=True,
-            zerolinecolor="#2C2B2A",  # High-Water Mark line (Black/Dark Gray)
-            zerolinewidth=2,
-            gridcolor="#ECEBEA",  # Subtle light gray grid
+            zerolinecolor="#2C2B2A",
+            zerolinewidth=1.8,
+            gridcolor="#ECEBEA",
             showgrid=True,
             ticksuffix=" ",
-            range=[min(dd.min().min() * 1.1, -0.05), 0.01],  # Ensure space for labels and peaks
+            range=[min(dd_min * 1.1, -0.05), 0.015],
         ),
         xaxis=dict(gridcolor="#ECEBEA", showgrid=True, linecolor="#2C2B2A"),
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, bgcolor="rgba(255, 255, 255, 0)"),
     )
+    if kwargs:
+        fig.update_layout(**kwargs)
 
     return fig
 
@@ -275,18 +315,23 @@ def charts_performance_summary(
     if main is None:
         main = f"{R.columns[0]} Performance"
 
-    # Create subplots: 3 rows, 1 column
-    # Shared x-axis
+    colors = _get_colors(colorset)
+    n_cols = len(R.columns)
+    bar_opacity = 0.85 if n_cols == 1 else 0.65
+    fill_alpha = 0.28 if n_cols == 1 else 0.18
+    top_title = "Wealth Index ($1)" if wealth_index else "Cumulative Return"
+    top_y_label = "Value of $1" if wealth_index else "Cum. Return"
+    top_y_fmt = ".2f" if wealth_index else ".1%"
+
     fig = make_subplots(
         rows=3,
         cols=1,
         shared_xaxes=True,
-        vertical_spacing=0.05,
-        subplot_titles=("Cumulative Return", "Returns", "Drawdown"),
-        row_heights=[0.5, 0.25, 0.25],
+        vertical_spacing=0.09,
+        subplot_titles=(top_title, "Period Returns", "Drawdown"),
+        row_heights=[0.48, 0.26, 0.26],
     )
 
-    # Cumulative Returns
     one = 0 if wealth_index else 1
     for i, col in enumerate(R.columns):
         series = R[col].dropna()
@@ -298,51 +343,108 @@ def charts_performance_summary(
         else:
             cum_ret = (1 - one) + series.cumsum()
 
-        color = colorset[i % len(colorset)] if colorset else None
+        color = colors[i % len(colors)]
 
         fig.add_trace(
-            go.Scatter(x=cum_ret.index, y=cum_ret.values, name=col, legendgroup=col, line=dict(color=color)),
+            go.Scatter(
+                x=cum_ret.index,
+                y=cum_ret.values,
+                name=str(col),
+                legendgroup=str(col),
+                line=dict(color=color, width=2),
+                hovertemplate=f"<b>{col}</b>: %{{y:{top_y_fmt}}}<extra></extra>",
+            ),
             row=1,
             col=1,
         )
 
-    # Bar Returns
     for i, col in enumerate(R.columns):
         series = R[col].dropna()
-        color = colorset[i % len(colorset)] if colorset else None
+        color = colors[i % len(colors)]
         fig.add_trace(
-            go.Bar(x=series.index, y=series.values, name=col, legendgroup=col, showlegend=False, marker_color=color),
+            go.Bar(
+                x=series.index,
+                y=series.values,
+                name=str(col),
+                legendgroup=str(col),
+                showlegend=False,
+                marker_color=color,
+                marker_line_width=0,
+                opacity=bar_opacity,
+                hovertemplate=f"<b>{col}</b>: %{{y:.2%}}<extra></extra>",
+            ),
             row=2,
             col=1,
         )
 
-    # Drawdown
     dd = drawdowns(R, geometric=geometric)
     if isinstance(dd, pd.Series):
         dd = dd.to_frame()
     for i, col in enumerate(dd.columns):
         series = dd[col].dropna()
-        color = colorset[i % len(colorset)] if colorset else None
+        color = colors[i % len(colors)]
         fig.add_trace(
             go.Scatter(
                 x=series.index,
                 y=series.values,
-                name=col,
-                legendgroup=col,
+                name=str(col),
+                legendgroup=str(col),
                 showlegend=False,
                 fill="tozeroy",
-                line=dict(color=color),
+                line=dict(color=color, width=1.6),
+                fillcolor=_to_rgba(color, fill_alpha),
+                hovertemplate=f"<b>{col}</b>: %{{y:.2%}}<extra></extra>",
             ),
             row=3,
             col=1,
         )
 
-    fig.update_layout(height=800, title_text=main, template="plotly_white", hovermode="x unified")
+    dd_min = float(dd.min().min()) if not dd.empty else -0.05
+    if np.isnan(dd_min):
+        dd_min = -0.05
 
-    # Update y-axis titles
-    fig.update_yaxes(title_text="Cum. Return", row=1, col=1)
-    fig.update_yaxes(title_text="Return", row=2, col=1)
-    fig.update_yaxes(title_text="Drawdown", row=3, col=1)
+    fig.update_layout(
+        height=850,
+        title=dict(text=main, x=0.5, xanchor="center", y=0.98, font=dict(size=18, color="#2C2B2A")),
+        barmode="overlay",
+        template="plotly_white",
+        hovermode="x unified",
+        legend=dict(orientation="h", yanchor="bottom", y=1.03, xanchor="right", x=1),
+        margin=dict(l=70, r=35, t=105, b=50),
+    )
+
+    fig.update_yaxes(
+        title_text=top_y_label,
+        tickformat=None if wealth_index else ".0%",
+        gridcolor="#ECEBEA",
+        row=1,
+        col=1,
+    )
+    fig.update_yaxes(
+        title_text="Return",
+        tickformat=".1%",
+        zeroline=True,
+        zerolinecolor="#2C2B2A",
+        zerolinewidth=1,
+        gridcolor="#ECEBEA",
+        row=2,
+        col=1,
+    )
+    fig.update_yaxes(
+        title_text="Drawdown",
+        tickformat=".1%",
+        zeroline=True,
+        zerolinecolor="#2C2B2A",
+        zerolinewidth=1.5,
+        gridcolor="#ECEBEA",
+        range=[min(dd_min * 1.12, -0.05), 0.025],
+        row=3,
+        col=1,
+    )
+    fig.update_xaxes(gridcolor="#ECEBEA")
+
+    if kwargs:
+        fig.update_layout(**kwargs)
 
     return fig
 
@@ -1891,32 +1993,30 @@ def chart_events(
     go.Figure
         Plotly figure object with aligned event traces.
     r"""
+    if "pre" in kwargs:
+        prior = int(kwargs.pop("pre"))
+
     if isinstance(R, pd.Series):
         R = R.to_frame()
 
     series = R.iloc[:, 0]
 
     fig = go.Figure()
+    colors = _get_colors(colorset)
 
-    # Relative index
     rel_index = np.arange(-prior, post + 1)
 
     for i, date in enumerate(dates):
-        # Find index of date
         try:
-            # Flexible date matching
             dt = pd.to_datetime(date)
-            # Find closest index or exact match
             origin_idx = series.index.get_indexer([dt], method="nearest")[0]
         except Exception:
-            print(f"Warning: Could not find date {date} in index.")
+            warnings.warn(f"Could not find date {date} in index.", UserWarning, stacklevel=2)
             continue
 
-        # Extract window
         start = origin_idx - prior
         end = origin_idx + post + 1
 
-        # Slice and pad if necessary
         window_data = []
         for j in range(start, end):
             if j < 0 or j >= len(series):
@@ -1924,29 +2024,52 @@ def chart_events(
             else:
                 window_data.append(series.iloc[j])
 
-        color = colorset[i % len(colorset)] if colorset else None
+        color = colors[i % len(colors)]
+        if isinstance(date, pd.Timestamp) or hasattr(date, "strftime"):
+            label = dt.strftime("%Y-%m-%d") if (dt.hour == 0 and dt.minute == 0 and dt.second == 0) else str(dt)
+        else:
+            label = str(date)
 
         fig.add_trace(
             go.Scatter(
                 x=rel_index,
                 y=window_data,
                 mode="lines+markers",
-                name=str(date),
-                line=dict(color=color),
-                marker=dict(size=4),
+                name=label,
+                line=dict(color=color, width=2),
+                marker=dict(size=5),
+                hovertemplate=f"<b>{label}</b>: %{{y:.4g}}<extra></extra>",
             )
         )
 
-    # Add vertical line at event point (0)
-    fig.add_vline(x=0, line_dash="dash", line_color="black")
+    fig.add_vline(x=0, line_dash="dash", line_color="#2C2B2A", line_width=1.5)
 
+    dtick = max(1, (prior + post) // 10)
     fig.update_layout(
-        title=main or f"Event Study: {series.name}",
+        title=dict(
+            text=main or f"Event Study: {series.name}",
+            x=0.5,
+            xanchor="center",
+            font=dict(size=18, color="#2C2B2A"),
+        ),
         xaxis_title="Periods to Event",
         yaxis_title="Value",
         template="plotly_white",
-        xaxis=dict(tickmode="linear", tick0=-prior, dtick=max(1, (prior + post) // 10)),
+        hovermode="x unified",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+        margin=dict(l=65, r=35, t=80, b=55),
+        xaxis=dict(
+            tickmode="linear",
+            tick0=-prior,
+            dtick=dtick,
+            range=[-prior - 0.35, post + 0.35],
+            gridcolor="#ECEBEA",
+            showgrid=True,
+        ),
+        yaxis=dict(gridcolor="#ECEBEA", showgrid=True, zeroline=True, zerolinecolor="#9E9D9B"),
     )
+    if kwargs:
+        fig.update_layout(**kwargs)
 
     return fig
 

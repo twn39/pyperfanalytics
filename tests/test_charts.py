@@ -52,10 +52,16 @@ def test_chart_drawdown(sample_data, geometric):
 
 
 def test_charts_performance_summary(sample_data):
-    fig = pa_charts.charts_performance_summary(sample_data[["Asset_A", "Asset_B"]], wealth_index=True)
+    fig = pa_charts.charts_performance_summary(sample_data[["Asset_A", "Asset_B"]], wealth_index=True, height=900)
     assert isinstance(fig, go.Figure)
     # 3 subplots * 2 assets
     assert len(fig.data) == 6
+    assert fig.layout.height == 900
+    assert fig.layout.barmode == "overlay"
+    assert fig.layout.yaxis.title.text == "Value of $1"
+    # Consistent per-asset colors across all 3 subplots
+    assert fig.data[0].line.color == fig.data[2].marker.color == fig.data[4].line.color
+    assert fig.data[1].line.color == fig.data[3].marker.color == fig.data[5].line.color
 
 
 @pytest.mark.parametrize("methods", [
@@ -163,8 +169,11 @@ def test_chart_acf_plus(sample_data):
 def test_chart_events(sample_data):
     # Create pseudo event dates
     events = [sample_data.index[20], sample_data.index[50]]
-    fig = pa_charts.chart_events(sample_data["Asset_A"], dates=events, pre=10, post=10)
+    fig = pa_charts.chart_events(sample_data["Asset_A"], dates=events, pre=10, post=10, width=820)
     assert isinstance(fig, go.Figure)
+    assert fig.layout.width == 820
+    assert len(fig.data[0].x) == 21
+    assert "00:00:00" not in fig.data[0].name
 
 
 def test_chart_snail_trail(sample_data):
